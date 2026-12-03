@@ -8,34 +8,26 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.resources.language.I18n
 import org.polyfrost.oneconfig.api.event.v1.EventManager
 import org.polyfrost.oneconfig.api.event.v1.events.TickEvent
-import org.slf4j.LoggerFactory
 import triangled.tabgui.model.Navigator
 import triangled.tabgui.model.Node
-import triangled.tabgui.model.TreeJson
 
-/** Live TabGUI state shared by the HUD, the editor and the navigation keybinds. */
+/** Live TabGUI state shared by the HUD and the navigation keybinds. */
 object TabGui {
-	private val LOGGER = LoggerFactory.getLogger("TabGUI")
+	val navigator by lazy { Navigator(buildTree()) }
 
-	val navigator by lazy { Navigator(loadTree()) }
-
-	/** Bumped on every change; Compose content reads it so the HUD and editor redraw. */
+	/** Bumped on every change; Compose content reads it so the HUD redraws. */
 	var version by mutableIntStateOf(0)
 		private set
 
+	/** The key held down while the activation key is; released with it. */
 	private var heldKey: KeyMapping? = null
 	private var tickedSincePress = false
+	private var releaseWanted = false
 
 	fun init() {
 		EventManager.register(TickEvent.Start::class.java, Runnable { if (heldKey != null) tickedSincePress = true })
-		// Release a fired keybind after the game has ticked once with it held, so held actions (jump, sneak) run once
-		EventManager.register(TickEvent.End::class.java, Runnable {
-			if (tickedSincePress) {
-				heldKey?.setDown(false)
-				heldKey = null
-				tickedSincePress = false
-			}
-		})
+		// A quick tap still holds the key for one game tick, so actions that read the held state (jump, sneak) run
+		EventManager.register(TickEvent.End::class.java, Runnable { if (releaseWanted && tickedSincePress) releaseKey() })
 	}
 
 	fun up() = navigate { it.up() }
@@ -44,22 +36,31 @@ object TabGui {
 
 	fun left() = navigate { it.left() }
 
-	fun right() = navigate { nav -> nav.right()?.let(::activate) }
+	/** The activation key: [pressed] is false when it is let go, which lets go of a held keybind too. */
+	fun right(pressed: Boolean) {
+		if (pressed) navigate { nav -> nav.right()?.let(::activate) }
+		else if (heldKey != null) {
+			releaseWanted = true
+			if (tickedSincePress) releaseKey()
+		}
+	}
 
-	/** Redraws the HUD and editor without changing any state, e.g. after a style option changed. */
+	private fun releaseKey() {
+		heldKey?.setDown(false)
+		heldKey = null
+		releaseWanted = false
+		tickedSincePress = false
+	}
+
+	/** Redraws the HUD without changing any state, e.g. after a style option changed. */
 	fun redraw() {
 		version++
 	}
 
-	/** Call after editing the tree. */
+	/** Call after a category option changed; navigation starts over on the new tree. */
 	fun changed() {
-		navigator.sanitize()
+		navigator.root = buildTree()
 		version++
-	}
-
-	fun save() {
-		TabGuiConfig.treeJson = TreeJson.write(navigator.root)
-		TabGuiConfig.save()
 	}
 
 	private fun navigate(action: (Navigator) -> Unit) {
@@ -72,11 +73,10 @@ object TabGui {
 		when (node) {
 			is Node.Keybind -> {
 				val key = KeyMapping.get(node.mapping) ?: return
-				heldKey?.setDown(false)
+				releaseKey()
 				key.clickCount++
 				key.setDown(true)
 				heldKey = key
-				tickedSincePress = false
 			}
 			is Node.Message -> {
 				val connection = Minecraft.getInstance().player?.connection ?: return
@@ -90,28 +90,24 @@ object TabGui {
 		}
 	}
 
-	private fun loadTree(): Node.Category = try {
-		TreeJson.read(TabGuiConfig.treeJson)
-	} catch (e: Exception) {
-		// shortcut: a corrupt tree is replaced by the default in memory; the broken JSON stays on disk until the next save
-		LOGGER.error("Could not read the TabGUI tree, using the default one", e)
-		defaultTree()
+	private fun buildTree() = Node.Category(nodes(TabGuiConfig.rootEntries, emptySet()))
+
+	/** Turns [entries] into nodes, skipping switched-off and deleted categories and any category already in [path]. */
+	private fun nodes(entries: List<Entry>, path: Set<String>): MutableList<Node> = entries.mapNotNullTo(mutableListOf()) { entry ->
+		when (entry) {
+			is Entry.Key -> Node.Keybind(entry.mapping, entry.name.ifBlank { null })
+			is Entry.Message -> entry.text.takeIf(String::isNotBlank)?.let { Node.Message(it, entry.name.ifBlank { null }) }
+			is Entry.Category -> TabGuiConfig.slot(entry.id)?.takeIf { it.used && it.shown && entry.id !in path }?.let { slot ->
+				Node.Category(nodes(slot.entries, path + entry.id), entry.name.ifBlank { slot.name }.ifBlank { null })
+			}
+		}
 	}
 }
 
-fun defaultTree(): Node.Category = Node.Category(
-	mutableListOf(
-		Node.Category(mutableListOf(Node.Keybind("key.togglePerspective"), Node.Keybind("key.sneak"))).apply { name = "Keys" },
-		Node.Category(mutableListOf(Node.Message("/help"))).apply { name = "Chat" },
-	),
-)
-
-fun Node.displayName(): String = name ?: defaultName()
-
-fun Node.defaultName(): String = when (this) {
-	is Node.Category -> "Category"
-	is Node.Keybind -> keyLabel(mapping)
-	is Node.Message -> text.ifBlank { "Message" }
+fun Node.displayName(): String = when (this) {
+	is Node.Category -> name ?: "Category"
+	is Node.Keybind -> name ?: keyLabel(mapping)
+	is Node.Message -> name ?: text
 }
 
 fun keyLabel(mapping: String): String = KeyMapping.get(mapping)?.let { I18n.get(it.name) } ?: mapping

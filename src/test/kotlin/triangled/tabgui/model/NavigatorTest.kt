@@ -7,7 +7,7 @@ import kotlin.test.assertSame
 
 class NavigatorTest {
 	private val jump = Node.Keybind("key.jump")
-	private val hello = Node.Message("hello").apply { name = "Greet" }
+	private val hello = Node.Message("hello")
 	private val empty = Node.Category()
 	private val inner = Node.Category(mutableListOf(jump, hello))
 	private val root = Node.Category(mutableListOf(inner, empty, Node.Message("/help")))
@@ -64,22 +64,5 @@ class NavigatorTest {
 		root.children.add(inner)
 		nav.sanitize()
 		assertEquals(listOf(root to 2, inner to 0), nav.columns)
-	}
-
-	@Test
-	fun jsonRoundTrip() {
-		val copy = TreeJson.read(TreeJson.write(root))
-		assertEquals(TreeJson.write(root), TreeJson.write(copy))
-		val copiedHello = (copy.children[0] as Node.Category).children[1] as Node.Message
-		assertEquals("Greet", copiedHello.name)
-		assertEquals("hello", copiedHello.text)
-		assertNull(copy.children[0].name)
-	}
-
-	@Test
-	fun parentLookup() {
-		assertSame(inner, root.parentOf(hello))
-		assertSame(root, root.parentOf(empty))
-		assertNull(root.parentOf(Node.Message("x")))
 	}
 }
