@@ -1,0 +1,17 @@
+{
+	"schemaVersion": 1,
+	"id": "tabgui-gametest",
+	"version": "1.0.0",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			{
+				"value": "triangled.tabgui.gametest.TabGuiClientGameTest",
+				"adapter": "kotlin"
+			}
+		]
+	},
+	"depends": {
+		"tabgui": "*"
+	}
+}

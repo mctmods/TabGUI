@@ -1,0 +1,4 @@
+classTweaker v1 official
+
+# TabGUI fires keybinds by queueing a click, the same way a real key press does
+accessible field net/minecraft/client/KeyMapping clickCount I

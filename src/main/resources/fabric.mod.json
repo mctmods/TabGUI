@@ -3,24 +3,15 @@
 	"id": "tabgui",
 	"version": "${version}",
 	"name": "TabGUI",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "A customizable arrow-key TabGUI. Build your own categories of keybinds, chat messages and commands.",
 	"authors": [
-		"Me!"
+		"Triangled"
 	],
-	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
-	},
 	"license": "CC0-1.0",
 	"icon": "assets/tabgui/icon.png",
-	"environment": "*",
+	"environment": "client",
+	"accessWidener": "tabgui.classtweaker",
 	"entrypoints": {
-		"main": [
-			{
-				"value": "triangled.tabgui.TabGUI",
-				"adapter": "kotlin"
-			}
-		],
 		"client": [
 			{
 				"value": "triangled.tabgui.client.TabGUIClient",
@@ -28,18 +19,12 @@
 			}
 		]
 	},
-	"mixins": [
-		"tabgui.mixins.json",
-		{
-			"config": "tabgui.client.mixins.json",
-			"environment": "client"
-		}
-	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~26.3",
 		"java": ">=25",
 		"fabric-api": "*",
-		"fabric-language-kotlin": "*"
+		"fabric-language-kotlin": "*",
+		"oneconfig": "*"
 	}
 }

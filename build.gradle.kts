@@ -4,24 +4,46 @@ plugins {
 	id("net.fabricmc.fabric-loom")
 	`maven-publish`
 	id("org.jetbrains.kotlin.jvm") version "2.5.0"
+	id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 repositories {
-	// Add repositories to retrieve artifacts from in here.
-	// You should only use this when depending on other mods because
-	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
-	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
-	// for more information about repositories.
+	maven("https://repo.polyfrost.org/releases")
+	// Transitive dependencies of OneConfig
+	google()
+	maven("https://api.modrinth.com/maven") { content { includeGroup("maven.modrinth") } }
+	maven("https://maven.terraformersmc.com/releases") { content { includeGroup("com.terraformersmc") } }
 }
 
 loom {
 	splitEnvironmentSourceSets()
+	accessWidenerPath = file("src/main/resources/tabgui.classtweaker")
 
 	mods {
 		register("tabgui") {
 			sourceSet(sourceSets.main.get())
 			sourceSet(sourceSets.getByName("client"))
 		}
+	}
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "tabgui-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+// Loom wires this into every run task; only clear the gametest folder for a gametest run,
+// so runClient works while a gametest window is still open
+val runningClientGameTest = gradle.startParameter.taskNames.any { it.contains("ClientGameTest") }
+for (name in listOf("deleteGameTestRunDir", "acceptGameTestEula")) {
+	tasks.named(name) {
+		val enabled = runningClientGameTest // a local copy keeps the build script out of the configuration cache
+		onlyIf { enabled }
 	}
 }
 
@@ -32,7 +54,14 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation("net.fabricmc.fabric-api:fabric-api:${providers.gradleProperty("fabric_api_version").get()}")
-    implementation("net.fabricmc:fabric-language-kotlin:${providers.gradleProperty("fabric_kotlin_version").get()}")
+	implementation("net.fabricmc:fabric-language-kotlin:${providers.gradleProperty("fabric_kotlin_version").get()}")
+	implementation("org.polyfrost.oneconfig:${providers.gradleProperty("minecraft_version").get()}-fabric:${providers.gradleProperty("oneconfig_version").get()}")
+
+	testImplementation(kotlin("test"))
+}
+
+tasks.test {
+	useJUnitPlatform()
 }
 
 tasks.processResources {
