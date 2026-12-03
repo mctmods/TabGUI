@@ -11,11 +11,15 @@ import net.minecraft.client.input.MouseButtonInfo
 import net.minecraft.client.resources.language.I18n
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.oneconfig.api.event.v1.EventManager
+import org.polyfrost.oneconfig.api.event.v1.events.KeyInputEvent
 import org.polyfrost.oneconfig.api.event.v1.events.TickEvent
 import org.polyfrost.oneconfig.api.platform.v1.Platform
 import org.polyfrost.oneconfig.api.ui.v1.keybind.KeyModifiers
+import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
+import org.polyfrost.oneconfig.api.ui.v1.keybind.internal.MinecraftKeybindBridgeImpl
 import triangled.tabgui.model.Navigator
 import triangled.tabgui.model.Node
+import java.util.function.Consumer
 
 /** Live TabGUI state shared by the HUD and the navigation keybinds. */
 object TabGui {
@@ -25,10 +29,8 @@ object TabGui {
 	var version by mutableIntStateOf(0)
 		private set
 
-	/** Lets go of the keybind or keys held down while the activation key is. */
-	private var heldRelease: (() -> Unit)? = null
-	private var tickedSincePress = false
-	private var releaseWanted = false
+	/** The keybind or keys held down while the activation key is. */
+	private var held: Held? = null
 
 	/** The message sent again while the activation key is held, and the ticks until it is. */
 	private var heldMessage: Node.Message? = null
@@ -47,15 +49,16 @@ object TabGui {
 
 	/** Seconds since the last input; none pass while a navigation key, or a keybind it holds, is down. */
 	private val idleSeconds: Float
-		get() = if (keysDown.isNotEmpty() || heldRelease != null) 0f else (System.nanoTime() - lastInput) / 1e9f
+		get() = if (keysDown.isNotEmpty() || held != null) 0f else (System.nanoTime() - lastInput) / 1e9f
 
 	val idleHidden: Boolean get() = TabGuiConfig.hideAfter?.let { idleSeconds >= it } ?: false
 
 	fun init() {
-		EventManager.register(TickEvent.Start::class.java, Runnable { if (heldRelease != null) tickedSincePress = true })
-		// A quick tap still holds the key for one game tick, so actions that read the held state (jump, sneak) run
+		// Like holding the key itself: every OS key repeat of the activation key repeats the held entry
+		EventManager.register(KeyInputEvent::class.java, Consumer { event ->
+			if (event.state == KeyInputEvent.REPEAT && !simulating && event.key in TabGuiConfig.activationKeys) held?.repeat?.invoke()
+		})
 		EventManager.register(TickEvent.End::class.java, Runnable {
-			if (releaseWanted && tickedSincePress) release()
 			heldMessage?.let { if (--ticksToRepeat <= 0) send(it) }
 			if (!resetSinceInput && TabGuiConfig.resetAfter?.let { idleSeconds >= it } == true) {
 				resetSinceInput = true
@@ -76,9 +79,7 @@ object TabGui {
 		if (pressed) navigate { nav -> nav.right()?.let(::activate) }
 		else {
 			heldMessage = null
-			if (heldRelease == null) return
-			releaseWanted = true
-			if (tickedSincePress) release()
+			release()
 		}
 	}
 
@@ -107,23 +108,34 @@ object TabGui {
 	}
 
 	private fun release() {
-		val release = heldRelease
-		heldRelease = null
+		val release = held?.release
+		held = null
 		release?.invoke()
-		releaseWanted = false
-		tickedSincePress = false
 	}
 
 	private fun activate(node: Node) {
 		release()
 		when (node) {
 			is Node.Keybind -> {
-				val key = KeyMapping.get(node.mapping) ?: return
-				key.clickCount++
-				key.setDown(true)
-				heldRelease = { key.setDown(false) }
+				val mapping = KeyMapping.get(node.mapping)
+				if (mapping != null && !mapping.isUnbound) {
+					// Its bound key, pressed for real, so everything that key does in game happens
+					val key = mapping.key
+					held = if (key.type == InputConstants.Type.MOUSE) press(emptyList(), listOf(key.value)) else press(listOf(key.value), emptyList())
+				} else if (mapping != null) {
+					// Unbound, so there is no key to press: queue its click directly, as a real press would
+					mapping.clickCount++
+					mapping.setDown(true)
+					held = Held(repeat = { mapping.clickCount++ }, release = { mapping.setDown(false) })
+				} else {
+					// A OneConfig keybind: its Controls entry is a detached mirror, so run its own action instead.
+					// OneConfig ignores key repeats, so holding it does not repeat either
+					val bind = oneConfigKeybind(node.mapping) ?: return
+					val _ = bind.action(true)
+					held = Held(repeat = {}, release = { val _ = bind.action(false) })
+				}
 			}
-			is Node.Chord -> heldRelease = press(node)
+			is Node.Chord -> held = press(modifierKeys(node.mods) + node.keys, node.mouse)
 			// Sent on press, then again every repeat delay while held
 			is Node.Message -> {
 				heldMessage = node
@@ -133,42 +145,59 @@ object TabGui {
 		}
 	}
 
-	/**
-	 * Presses [chord]'s keys through the game's own keyboard and mouse handlers, exactly as real presses arrive,
-	 * so bound keybinds, screens and F3 combos all see them; returns what lets them go again, in reverse order.
-	 */
-	private fun press(chord: Node.Chord): () -> Unit {
-		val mc = Minecraft.getInstance()
-		val window = mc.window.handle()
+	/** The left-hand keys for OneConfig's modifier flags [mods]. */
+	private fun modifierKeys(mods: Int): List<Int> {
 		val platformKeys = Platform.compatibility().keys()
-		val modifierKeys = listOf(
+		return listOf(
 			KeyModifiers.CTRL to platformKeys.keyLeftControl,
 			KeyModifiers.SHIFT to platformKeys.keyLeftShift,
 			KeyModifiers.ALT to platformKeys.keyLeftAlt,
 			KeyModifiers.META to platformKeys.keyLeftSuper,
-		).filter { (flag, _) -> KeyModifiers.has(chord.mods.toByte(), flag) }.map { it.second }
-		val keys = modifierKeys + chord.keys
+		).filter { (flag, _) -> KeyModifiers.has(mods.toByte(), flag) }.map { it.second }
+	}
+
+	/**
+	 * Presses [keys] then [mouse] buttons through the game's own keyboard and mouse handlers, exactly as real presses
+	 * arrive, so keybinds, screens and F3 combos all see them. A repeat repeats the last key, as the OS does for a
+	 * held key; the release lets them all go in reverse order.
+	 */
+	private fun press(keys: List<Int>, mouse: List<Int>): Held {
+		val mc = Minecraft.getInstance()
+		val window = mc.window.handle()
 		var mods = 0
-		fun key(code: Int, action: Int) =
+		fun sendKey(code: Int, action: Int) =
 			mc.keyboardHandler.keyPress(window, action, KeyEvent(code, SDLKeyboard.SDL_GetKeyFromScancode(code, 0.toShort(), false), mods))
-		fun mouse(button: Int, action: Int) = mc.mouseHandler.onButton(window, MouseButtonInfo(button, mods), action)
+		fun sendButton(button: Int, action: Int) = mc.mouseHandler.onButton(window, MouseButtonInfo(button, mods), action)
 		simulate {
 			for (code in keys) {
 				mods = mods or sdlModifier(code)
-				key(code, InputConstants.PRESS)
+				sendKey(code, InputConstants.PRESS)
 			}
-			for (button in chord.mouse) mouse(button, InputConstants.PRESS)
+			for (button in mouse) sendButton(button, InputConstants.PRESS)
 		}
-		return {
-			simulate {
-				for (button in chord.mouse.asReversed()) mouse(button, InputConstants.RELEASE)
-				for (code in keys.asReversed()) {
-					mods = mods and sdlModifier(code).inv()
-					key(code, InputConstants.RELEASE)
+		return Held(
+			repeat = { keys.lastOrNull()?.let { simulate { sendKey(it, InputConstants.REPEAT) } } },
+			release = {
+				simulate {
+					for (button in mouse.asReversed()) sendButton(button, InputConstants.RELEASE)
+					for (code in keys.asReversed()) {
+						mods = mods and sdlModifier(code).inv()
+						sendKey(code, InputConstants.RELEASE)
+					}
 				}
-			}
-		}
+			},
+		)
 	}
+
+	/** The OneConfig keybind behind the Controls entry named [name]. */
+	// shortcut: OneConfig's only exact lookup from a Controls entry to its keybind is in its internal package;
+	// switch if it exposes one publicly
+	private fun oneConfigKeybind(name: String): OneConfigKeybind? {
+		val mirror = Minecraft.getInstance().options.keyMappings.firstOrNull { it.name == name } ?: return null
+		return MinecraftKeybindBridgeImpl.instance()?.bindFor(mirror)
+	}
+
+	private class Held(val repeat: () -> Unit, val release: () -> Unit)
 
 	private inline fun simulate(block: () -> Unit) {
 		simulating = true

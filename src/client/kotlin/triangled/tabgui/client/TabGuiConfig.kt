@@ -1,6 +1,7 @@
 package triangled.tabgui.client
 
 import com.mojang.blaze3d.platform.InputConstants
+import net.minecraft.client.Minecraft
 import org.polyfrost.oneconfig.api.config.v1.Config
 import org.polyfrost.oneconfig.api.config.v1.ENABLE_TOGGLE_KEY
 import org.polyfrost.oneconfig.api.config.v1.MetaKey
@@ -34,12 +35,17 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		Defaults("Chat", listOf(Entry.Message("/help"))),
 	)
 
+	private val activate = NavKey("right", "In / Activate", InputConstants.KEY_RIGHT, TabGui::right)
+
 	private val navKeys = listOf(
 		NavKey("up", "Up", InputConstants.KEY_UP) { if (it) TabGui.up() },
 		NavKey("down", "Down", InputConstants.KEY_DOWN) { if (it) TabGui.down() },
 		NavKey("left", "Out", InputConstants.KEY_LEFT) { if (it) TabGui.left() },
-		NavKey("right", "In / Activate", InputConstants.KEY_RIGHT, TabGui::right),
+		activate,
 	)
+
+	/** The keys the activation keybind is bound to. */
+	val activationKeys: IntArray get() = activate.keybind.keyCodes ?: IntArray(0)
 
 	val enabled: Boolean get() = tree?.getProp("enabled")?.get() as? Boolean ?: true
 
@@ -174,16 +180,20 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 			if (owner != null) addMetadata(OWNER, owner)
 		}
 
-	/** A navigation keybind; [action] runs with true on press and false on release. */
+	/**
+	 * A navigation keybind; [action] runs with true on press and false on release. Tracked in screens and while
+	 * typing, so a held entry stays held when a screen opens, as a real held key does; presses there are ignored.
+	 */
 	private class NavKey(val id: String, val title: String, key: Int, action: (Boolean) -> Unit) {
-		val keybind: OneConfigKeybind = KeybindHelper.builder().key(key).name("TabGUI $title").category("TabGUI").action { pressed ->
-			// A key press entry may press a navigation key itself; acting on it would activate the entry again
-			if (!TabGui.simulating) {
-				TabGui.input(id, pressed)
-				action(pressed)
-			}
-			true
-		}.register()
+		val keybind: OneConfigKeybind = KeybindHelper.builder().key(key).name("TabGUI $title").category("TabGUI")
+			.inScreens().firesWhileTyping().action { pressed ->
+				// A key press entry may press a navigation key itself; acting on it would activate the entry again
+				if (!TabGui.simulating && !(pressed && Minecraft.getInstance().gui.screen() != null)) {
+					TabGui.input(id, pressed)
+					action(pressed)
+				}
+				true
+			}.register()
 	}
 
 	const val OWNER = "owner"

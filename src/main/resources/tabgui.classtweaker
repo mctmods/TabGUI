@@ -1,4 +1,6 @@
 classTweaker v1 official
 
-# TabGUI fires keybinds by queueing a click, the same way a real key press does
+# An unbound keybind is fired by queueing a click, the same way a real key press does
 accessible field net/minecraft/client/KeyMapping clickCount I
+# A bound keybind is fired by pressing the key it is bound to
+accessible field net/minecraft/client/KeyMapping key Lcom/mojang/blaze3d/platform/InputConstants$Key;

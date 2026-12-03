@@ -36,6 +36,9 @@ fabricApi {
 	}
 }
 
+// A failed gametest exits with a test report instead of opening Fabric's error window, which has to be closed by hand
+loom.runs.matching { it.name == "clientGameTest" }.configureEach { property("fabric.noGui", "true") }
+
 // Loom wires this into every run task; only clear the gametest folder for a gametest run,
 // so runClient works while a gametest window is still open
 val runningClientGameTest = gradle.startParameter.taskNames.any { it.contains("ClientGameTest") }

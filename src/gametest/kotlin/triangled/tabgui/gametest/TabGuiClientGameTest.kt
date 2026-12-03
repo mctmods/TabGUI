@@ -6,6 +6,8 @@ import com.mojang.blaze3d.platform.InputConstants
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.CameraType
+import net.minecraft.client.input.KeyEvent
+import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.compose.render.PolyColor
 import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.hud.v1.Font
@@ -51,6 +53,11 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			val after = context.computeOnClient<CameraType, RuntimeException> { it.options.cameraType }
 			check(before == CameraType.FIRST_PERSON && after == CameraType.THIRD_PERSON_BACK) { "Toggle Perspective fired: $before -> $after" }
 			context.takeScreenshot("tabgui-3-perspective-fired")
+
+			// Holding the activation key repeats like holding the bound key does: every OS key repeat clicks again
+			val vanillaSteps = perspectiveSteps(context) { holdWithRepeat(context, InputConstants.KEY_F5) }
+			val tabGuiSteps = perspectiveSteps(context) { holdWithRepeat(context, InputConstants.KEY_RIGHT) }
+			check(vanillaSteps == 2 && tabGuiSteps == vanillaSteps) { "a key repeat clicks again, like vanilla: vanilla F5 stepped $vanillaSteps, TabGUI $tabGuiSteps" }
 
 			// Holding the activation key holds the keybind; letting go lets go of it
 			tap(context, InputConstants.KEY_DOWN)
@@ -144,10 +151,14 @@ class TabGuiClientGameTest : FabricClientGameTest {
 
 			// A key press entry presses real keys: F3 + H toggles advanced tooltips without opening the F3 screen
 			context.runOnClient<RuntimeException> {
-				setEntries("category0", *DEFAULT_KEYS, Entry.Chord(listOf(InputConstants.KEY_F3, InputConstants.KEY_H)).encode())
+				setEntries(
+					"category0", *DEFAULT_KEYS,
+					Entry.Chord(listOf(InputConstants.KEY_F3, InputConstants.KEY_H)).encode(), Entry.Chord(listOf(InputConstants.KEY_F5)).encode(),
+				)
 			}
 			tap(context, InputConstants.KEY_RIGHT)
-			tap(context, InputConstants.KEY_UP) // wraps to the key press entry
+			tap(context, InputConstants.KEY_UP)
+			tap(context, InputConstants.KEY_UP)
 			context.waitTick()
 			check(path(context).last() == ("F3 + H" to 2)) { "key press entry is named after its keys, got ${path(context)}" }
 			val tooltipsBefore = context.computeOnClient<Boolean, RuntimeException> { it.options.advancedItemTooltips }
@@ -157,10 +168,57 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.runOnClient<RuntimeException> {
 				check(it.options.advancedItemTooltips != tooltipsBefore) { "F3 + H toggled advanced tooltips" }
 				check(!it.debugOverlay.showDebugScreen()) { "F3 used as a modifier does not open the F3 screen" }
-				setEntries("category0", *DEFAULT_KEYS)
 			}
+			tap(context, InputConstants.KEY_DOWN)
+			val chordSteps = perspectiveSteps(context) { holdWithRepeat(context, InputConstants.KEY_RIGHT) }
+			check(chordSteps == 2) { "a key repeat repeats a key press entry like holding F5 does, stepped $chordSteps" }
+			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
 			context.waitTick()
 			check(path(context) == listOf("Keys" to 0)) { "editing the entries starts over at the root, got ${path(context)}" }
+
+			// A OneConfig keybind (listed in Controls through OneConfig's mirror) fires its own action, like
+			// other mods' OneConfig toggles; here TabGUI's own "Down" keybind moves the selection
+			context.runOnClient<RuntimeException> { setEntries("category0", "key:TabGUI Down", *DEFAULT_KEYS) }
+			tap(context, InputConstants.KEY_RIGHT)
+			tap(context, InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(path(context).last().second == 1) { "the OneConfig keybind entry fired, got ${path(context)}" }
+
+			// A bound keybind entry presses its real key, so screens react as they do to that key: holding E with a key
+			// repeat ends in the same screen state as holding the activation key on Open/Close Inventory
+			fun screenAfter(key: Int): String {
+				holdWithRepeat(context, key)
+				val screen = context.computeOnClient<String, RuntimeException> { it.gui.screen()?.javaClass?.simpleName ?: "none" }
+				context.setScreen { null }
+				return screen
+			}
+			val vanillaScreen = screenAfter(InputConstants.KEY_E)
+			context.runOnClient<RuntimeException> { setEntries("category0", "key:key.inventory") }
+			tap(context, InputConstants.KEY_RIGHT)
+			val tabGuiScreen = screenAfter(InputConstants.KEY_RIGHT)
+			check(tabGuiScreen == vanillaScreen) { "a keybind entry acts like its real key: vanilla E left $vanillaScreen, TabGUI $tabGuiScreen" }
+
+			// Holding the activation key on a key press entry holds its keys down, like a keybind entry
+			context.runOnClient<RuntimeException> {
+				setEntries("category0", Entry.Chord(listOf(InputConstants.KEY_LSHIFT)).encode(), Entry.Chord(listOf(InputConstants.KEY_W)).encode())
+			}
+			tap(context, InputConstants.KEY_RIGHT)
+			for ((index, label) in listOf(0 to "Shift", 1 to "W")) {
+				fun down() = context.computeOnClient<Boolean, RuntimeException> {
+					if (index == 0) it.options.keyShift.isDown && it.player!!.isShiftKeyDown else it.options.keyUp.isDown
+				}
+				val start = context.computeOnClient<Double, RuntimeException> { it.player!!.z }
+				context.input.holdKey(InputConstants.KEY_RIGHT)
+				context.waitTicks(10)
+				val heldDown = down()
+				val moved = context.computeOnClient<Double, RuntimeException> { it.player!!.z } != start
+				context.input.releaseKey(InputConstants.KEY_RIGHT)
+				context.waitTicks(2)
+				check(heldDown && !down()) { "$label stays down while the activation key is held and is let go with it: held $heldDown, after ${down()}" }
+				if (index == 1) check(moved) { "holding W walks the player" }
+				tap(context, InputConstants.KEY_DOWN)
+			}
+			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
 
 			// Style options live in the HUD's own settings and redraw it when changed
 			context.runOnClient<RuntimeException> {
@@ -242,6 +300,27 @@ class TabGuiClientGameTest : FabricClientGameTest {
 	private fun tap(context: ClientGameTestContext, key: Int) {
 		context.input.holdKeyFor(key, 2)
 		context.waitTick()
+	}
+
+	/** Holds [key] with one OS key repeat in between, the way a held key arrives from the keyboard. */
+	private fun holdWithRepeat(context: ClientGameTestContext, key: Int) {
+		context.input.holdKey(key)
+		context.waitTicks(10) // the OS waits about half a second before the first repeat
+		context.runOnClient<RuntimeException> {
+			val event = KeyEvent(key, SDLKeyboard.SDL_GetKeyFromScancode(key, 0.toShort(), false), 0)
+			it.keyboardHandler.keyPress(it.window.handle(), InputConstants.REPEAT, event)
+		}
+		context.waitTick()
+		context.input.releaseKey(key)
+		context.waitTicks(2)
+	}
+
+	/** How many perspectives [action] moved through, counted modulo the three perspectives. */
+	private fun perspectiveSteps(context: ClientGameTestContext, action: () -> Unit): Int {
+		val before = context.computeOnClient<CameraType, RuntimeException> { it.options.cameraType }
+		action()
+		val after = context.computeOnClient<CameraType, RuntimeException> { it.options.cameraType }
+		return Math.floorMod(after.ordinal - before.ordinal, CameraType.entries.size)
 	}
 
 	/** Sets a category's entries; call on the client thread. */
