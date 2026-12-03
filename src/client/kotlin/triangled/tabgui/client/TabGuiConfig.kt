@@ -180,7 +180,12 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	/** [action] runs on press with true and on release with false. */
 	private fun navKey(key: Int, name: String, action: (Boolean) -> Boolean): OneConfigKeybind =
-		KeybindHelper.builder().key(key).name("TabGUI $name").category("TabGUI").action { pressed -> TabGui.input(name, pressed); action(pressed) }.register()
+		KeybindHelper.builder().key(key).name("TabGUI $name").category("TabGUI").action { pressed ->
+			// A key press entry may press a navigation key itself; acting on it would activate the entry again
+			if (TabGui.simulating) return@action true
+			TabGui.input(name, pressed)
+			action(pressed)
+		}.register()
 
 	const val OWNER = "owner"
 	const val TOP = "top"

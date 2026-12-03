@@ -142,6 +142,28 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				for (id in listOf("hideAfter", "resetAfter")) TabGuiConfig.tree.getProp(id)!!.setAs(0f) // off
 			}
 
+			// A key press entry presses real keys: F3 + H toggles advanced tooltips without opening the F3 screen
+			context.runOnClient<RuntimeException> {
+				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf(
+					"key:key.togglePerspective", "key:key.sneak", Entry.Chord(listOf(InputConstants.KEY_F3, InputConstants.KEY_H)).encode(),
+				))
+			}
+			tap(context, InputConstants.KEY_RIGHT)
+			tap(context, InputConstants.KEY_UP) // wraps to the key press entry
+			context.waitTick()
+			check(path(context).last() == ("F3 + H" to 2)) { "key press entry is named after its keys, got ${path(context)}" }
+			val tooltipsBefore = context.computeOnClient<Boolean, RuntimeException> { it.options.advancedItemTooltips }
+			tap(context, InputConstants.KEY_RIGHT)
+			context.waitTicks(3)
+			context.takeScreenshot("tabgui-3g-key-press")
+			context.runOnClient<RuntimeException> {
+				check(it.options.advancedItemTooltips != tooltipsBefore) { "F3 + H toggled advanced tooltips" }
+				check(!it.debugOverlay.showDebugScreen()) { "F3 used as a modifier does not open the F3 screen" }
+				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf("key:key.togglePerspective", "key:key.sneak"))
+			}
+			context.waitTick()
+			check(path(context) == listOf("Keys" to 0)) { "editing the entries starts over at the root, got ${path(context)}" }
+
 			// Style options live in the HUD's own settings and redraw it when changed
 			context.runOnClient<RuntimeException> {
 				val props = listOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "highlightRadius").map { TabGUIClient.hud.tree.getProp(it) }
