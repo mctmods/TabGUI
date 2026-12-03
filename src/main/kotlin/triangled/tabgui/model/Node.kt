@@ -14,6 +14,6 @@ sealed class Node {
 	 */
 	class Chord(val keys: List<Int>, val mouse: List<Int>, val mods: Int, val name: String? = null) : Node()
 
-	/** Sends [text] to chat, or runs it as a command when it starts with "/"; [repeatTicks] above zero repeats it. */
-	class Message(val text: String, val name: String? = null, val repeatTicks: Int = 0) : Node()
+	/** Sends [text] to chat, or runs it as a command when it starts with "/". */
+	class Message(val text: String, val name: String? = null) : Node()
 }

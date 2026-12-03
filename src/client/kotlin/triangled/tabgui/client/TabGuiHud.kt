@@ -84,13 +84,11 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	@Composable
 	override fun Content() {
 		TabGui.version // redraw on navigation and edits
-		// Built here (OneConfig's style fields are Compose state) and passed down, since Compose skips a Row whose
-		// arguments are unchanged and would miss a change to the plain selection-color fields
-		// Opened columns grow away from the growth anchor: right to left when anchored right, and lined up on its
-		// vertical edge so they grow up from a bottom anchor
+		// Columns grow away from the growth anchor: right to left when anchored right, lined up on its vertical edge
 		val anchor = effectiveGrowthAnchor
 		val rightToLeft = anchor == HudAnchor.TopRight || anchor == HudAnchor.Right || anchor == HudAnchor.BottomRight
 		val columnAlign = anchor.toAlign() ?: PolyAlign.TopLeft // never Auto, since effective
+		// Passed down whole, since Compose skips a Row whose arguments are unchanged and would miss a plain field's change
 		val style = RowStyle(textStyle(), highlightColor, selectedLabelColor, arrowGap, highlightRadius, rowPaddingX, rowPaddingY, rightToLeft)
 		val columns = TabGui.navigator.columns
 		NodeRow(gap = columnGap) {

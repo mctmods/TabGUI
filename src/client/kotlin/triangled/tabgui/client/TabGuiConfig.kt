@@ -20,8 +20,8 @@ import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
 import java.util.function.Predicate
 
 /**
- * TabGUI's settings, all on OneConfig's own page. The top level is an ordered list of keybinds, messages and
- * categories; each category is a group of options with its own such list, so categories can nest.
+ * TabGUI's settings, all on OneConfig's own page. The top level is an ordered list of keybinds, key presses,
+ * messages and categories; each category is a group of options with its own such list, so categories can nest.
  * OneConfig cannot add options while its page is open, so the groups come from a fixed pool: "Add category"
  * shows the next unused one and "Delete" hides it again.
  */
@@ -35,21 +35,20 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 	)
 
 	private val navKeys = listOf(
-		Triple("up", "Up", navKey(InputConstants.KEY_UP, "Up", TabGui::up)),
-		Triple("down", "Down", navKey(InputConstants.KEY_DOWN, "Down", TabGui::down)),
-		Triple("left", "Out", navKey(InputConstants.KEY_LEFT, "Out", TabGui::left)),
-		Triple("right", "In / Activate", navKey(InputConstants.KEY_RIGHT, "In / Activate") { pressed -> TabGui.right(pressed); true }),
+		NavKey("up", "Up", InputConstants.KEY_UP) { if (it) TabGui.up() },
+		NavKey("down", "Down", InputConstants.KEY_DOWN) { if (it) TabGui.down() },
+		NavKey("left", "Out", InputConstants.KEY_LEFT) { if (it) TabGui.left() },
+		NavKey("right", "In / Activate", InputConstants.KEY_RIGHT, TabGui::right),
 	)
 
 	val enabled: Boolean get() = tree?.getProp("enabled")?.get() as? Boolean ?: true
 
-	/** Idle seconds before the TabGUI hides, or null when it never does. */
+	/** Idle seconds before the TabGUI hides, or null when it never does. Idle means no navigation key or held entry is down. */
 	val hideAfter: Float? get() = idleOption("hideAfter")
 
 	/** Idle seconds before the TabGUI closes every column and selects the first row, or null when it never does. */
 	val resetAfter: Float? get() = idleOption("resetAfter")
 
-	/** 0 means off. */
 	private fun idleOption(id: String): Float? = (tree?.getProp(id)?.get() as? Float)?.takeIf { it > 0f }
 
 	/** Game ticks between sends of a held message; a tick is 0.05s. */
@@ -76,17 +75,16 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		put(Tree(TOP, "Top level", "What the TabGUI shows first", null).apply {
 			this[MetaKeys.CATEGORY] = "General"
 			this[MetaKeys.SUBCATEGORY] = TABS
-			put(entriesProp("root", "Entries", defaultRoot, owner = null))
+			put(entriesProp("root", defaultRoot, owner = null))
 		})
 		for ((index, defaults) in (0 until MAX_CATEGORIES).map { it to DEFAULTS.getOrNull(it) }) put(categoryGroup(index, defaults))
 		button("add", "Categories", "Add category", "Adds an empty category and puts it at the end of the top level", "General", TABS) { addCategory() }
-		for ((id, title, default) in navKeys) keybind(id, title, default, category = "General", subcategory = "Controls")
+		for (nav in navKeys) keybind(nav.id, nav.title, nav.keybind, category = "General", subcategory = "Controls")
 		put(secondsField(
 			"repeatDelay", "Message repeat delay",
 			"Seconds between sends of a message while the activation key is held. Servers may kick for chat spam below about 0.5s",
 			1f, min = 0.1f, subcategory = "Controls",
 		))
-		// Idle means no navigation key pressed and no keybind or message held through the TabGUI
 		put(secondsField(
 			"hideAfter", "Hide when idle",
 			"Seconds without input before the TabGUI hides until a navigation key is pressed. 0 never hides it",
@@ -155,7 +153,7 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 			removeReferences(id)
 			CategorySlot(group).clear()
 		}
-		val entries = entriesProp("entries", "Entries", defaults?.entries.orEmpty(), owner = id)
+		val entries = entriesProp("entries", defaults?.entries.orEmpty(), owner = id)
 		group.put(entries)
 		// Like OneConfig's own group switch: the options are greyed out while the category is switched off
 		for (prop in listOf(nameProp, entries, delete)) {
@@ -167,25 +165,26 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		return group
 	}
 
-	/** An ordered list of keybinds, messages and categories; [owner] is the category it belongs to, which it cannot contain. */
-	private fun entriesProp(id: String, title: String, def: List<Entry>, owner: String?, description: String? = null) =
-		Properties.simple(id, title, description, def.map(Entry::encode).toTypedArray(), Array<String>::class.java).apply {
+	/** An ordered list of entries; [owner] is the category it belongs to, which it cannot contain. */
+	private fun entriesProp(id: String, def: List<Entry>, owner: String?) =
+		Properties.simple(id, "Entries", null, def.map(Entry::encode).toTypedArray(), Array<String>::class.java).apply {
 			addMetadata("visualizer", EntriesVisualizer())
 			this[MetaKeys.FULL_WIDTH] = true
 			addMetadata("controlWidth", 10_000) // wider than any column, so the list gets a row of its own
 			if (owner != null) addMetadata(OWNER, owner)
 		}
 
-	private fun navKey(key: Int, name: String, action: () -> Unit): OneConfigKeybind = navKey(key, name) { pressed -> if (pressed) action(); true }
-
-	/** [action] runs on press with true and on release with false. */
-	private fun navKey(key: Int, name: String, action: (Boolean) -> Boolean): OneConfigKeybind =
-		KeybindHelper.builder().key(key).name("TabGUI $name").category("TabGUI").action { pressed ->
+	/** A navigation keybind; [action] runs with true on press and false on release. */
+	private class NavKey(val id: String, val title: String, key: Int, action: (Boolean) -> Unit) {
+		val keybind: OneConfigKeybind = KeybindHelper.builder().key(key).name("TabGUI $title").category("TabGUI").action { pressed ->
 			// A key press entry may press a navigation key itself; acting on it would activate the entry again
-			if (TabGui.simulating) return@action true
-			TabGui.input(name, pressed)
-			action(pressed)
+			if (!TabGui.simulating) {
+				TabGui.input(id, pressed)
+				action(pressed)
+			}
+			true
 		}.register()
+	}
 
 	const val OWNER = "owner"
 	const val TOP = "top"
@@ -206,9 +205,7 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 		var used: Boolean
 			get() = usedProp.get() == true
-			set(value) {
-				usedProp.set(value)
-			}
+			set(value) { usedProp.set(value) }
 		val shown get() = group.getProp(ENABLED)?.get() != false
 		val name: String get() = (group.getProp("name")?.get() as String?).orEmpty()
 		val entriesProp get() = group.getProp("entries") as Property<Array<String>>

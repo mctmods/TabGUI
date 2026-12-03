@@ -65,7 +65,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// Holding the activation key on a message sends it again every repeat delay (0.5s here)
 			context.runOnClient<RuntimeException> {
 				TabGuiConfig.tree.getProp("repeatDelay")!!.setAs(0.5f)
-				TabGuiConfig.tree.getProp("category1", "entries")!!.setAs(arrayOf("msg:/experience add @s 1 levels"))
+				setEntries("category1", "msg:/experience add @s 1 levels")
 			}
 			tap(context, InputConstants.KEY_DOWN)
 			tap(context, InputConstants.KEY_RIGHT)
@@ -77,7 +77,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.waitTicks(30)
 			val sends = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel } - levelsBefore
 			check(sends == 5) { "a held message is sent on press and then every repeat delay until let go, sent $sends times" }
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp("category1", "entries")!!.setAs(arrayOf("msg:/help")) }
+			context.runOnClient<RuntimeException> { setEntries("category1", "msg:/help") }
 
 			tap(context, InputConstants.KEY_LEFT)
 
@@ -101,7 +101,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// Row paddings apply, and a bottom-right growth anchor mirrors the TabGUI: columns open right to left with
 			// "<" markers, lined up at the bottom (Keys gets a third row so the columns differ in height)
 			context.runOnClient<RuntimeException> {
-				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf("key:key.togglePerspective", "key:key.sneak", "key:key.jump"))
+				setEntries("category0", "key:key.togglePerspective", "key:key.sneak", "key:key.jump")
 				TabGUIClient.hud.apply {
 					tree.getProp("rowPaddingX")!!.setAs(6f)
 					tree.getProp("rowPaddingY")!!.setAs(4f)
@@ -115,7 +115,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.takeScreenshot("tabgui-3e-bottom-right-anchor")
 			tap(context, InputConstants.KEY_LEFT)
 			context.runOnClient<RuntimeException> {
-				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf("key:key.togglePerspective", "key:key.sneak"))
+				setEntries("category0", *DEFAULT_KEYS)
 				TabGUIClient.hud.apply {
 					tree.getProp("rowPaddingX")!!.setAs(2f)
 					tree.getProp("rowPaddingY")!!.setAs(2f)
@@ -144,9 +144,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 
 			// A key press entry presses real keys: F3 + H toggles advanced tooltips without opening the F3 screen
 			context.runOnClient<RuntimeException> {
-				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf(
-					"key:key.togglePerspective", "key:key.sneak", Entry.Chord(listOf(InputConstants.KEY_F3, InputConstants.KEY_H)).encode(),
-				))
+				setEntries("category0", *DEFAULT_KEYS, Entry.Chord(listOf(InputConstants.KEY_F3, InputConstants.KEY_H)).encode())
 			}
 			tap(context, InputConstants.KEY_RIGHT)
 			tap(context, InputConstants.KEY_UP) // wraps to the key press entry
@@ -159,7 +157,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.runOnClient<RuntimeException> {
 				check(it.options.advancedItemTooltips != tooltipsBefore) { "F3 + H toggled advanced tooltips" }
 				check(!it.debugOverlay.showDebugScreen()) { "F3 used as a modifier does not open the F3 screen" }
-				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf("key:key.togglePerspective", "key:key.sneak"))
+				setEntries("category0", *DEFAULT_KEYS)
 			}
 			context.waitTick()
 			check(path(context) == listOf("Keys" to 0)) { "editing the entries starts over at the root, got ${path(context)}" }
@@ -200,8 +198,8 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				check(added.used && added.name.isEmpty() && added.entries.isEmpty()) { "Add category shows the next empty category" }
 				TabGuiConfig.tree.getProp("category2", "name")!!.setAs("Moves")
 				// Mixed order, plus Chat nested inside; Chat in turn lists Moves, a loop the TabGUI must cut off
-				TabGuiConfig.tree.getProp("category2", "entries")!!.setAs(arrayOf("msg:hi", Entry.Key("key.jump", "Hop").encode(), "cat:category1"))
-				TabGuiConfig.tree.getProp("category1", "entries")!!.setAs(arrayOf("msg:/help", "cat:category2"))
+				setEntries("category2", "msg:hi", Entry.Key("key.jump", "Hop").encode(), "cat:category1")
+				setEntries("category1", "msg:/help", "cat:category2")
 			}
 			context.waitTicks(10)
 			context.takeScreenshot("tabgui-5-category-added")
@@ -246,6 +244,9 @@ class TabGuiClientGameTest : FabricClientGameTest {
 		context.waitTick()
 	}
 
+	/** Sets a category's entries; call on the client thread. */
+	private fun setEntries(category: String, vararg raw: String) = TabGuiConfig.tree.getProp(category, "entries")!!.setAs(arrayOf(*raw))
+
 	private fun press(button: Property<*>) = button.getMetadata<Runnable>("runnable")!!.run()
 
 	private fun rootNames(context: ClientGameTestContext) = context.computeOnClient<List<String>, RuntimeException> {
@@ -261,5 +262,9 @@ class TabGuiClientGameTest : FabricClientGameTest {
 	/** Selected entry name and index for each open column. */
 	private fun path(context: ClientGameTestContext) = context.computeOnClient<List<Pair<String, Int>>, RuntimeException> {
 		TabGui.navigator.columns.map { (category, index) -> category.children[index].displayName() to index }
+	}
+
+	private companion object {
+		val DEFAULT_KEYS = arrayOf("key:key.togglePerspective", "key:key.sneak")
 	}
 }

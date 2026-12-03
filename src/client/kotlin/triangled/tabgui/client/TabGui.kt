@@ -3,17 +3,17 @@ package triangled.tabgui.client
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import net.minecraft.client.KeyMapping
 import com.mojang.blaze3d.platform.InputConstants
+import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonInfo
-import org.lwjgl.sdl.SDLKeyboard
-import org.polyfrost.oneconfig.api.platform.v1.Platform
-import org.polyfrost.oneconfig.api.ui.v1.keybind.KeyModifiers
 import net.minecraft.client.resources.language.I18n
+import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.oneconfig.api.event.v1.EventManager
 import org.polyfrost.oneconfig.api.event.v1.events.TickEvent
+import org.polyfrost.oneconfig.api.platform.v1.Platform
+import org.polyfrost.oneconfig.api.ui.v1.keybind.KeyModifiers
 import triangled.tabgui.model.Navigator
 import triangled.tabgui.model.Node
 
@@ -25,7 +25,7 @@ object TabGui {
 	var version by mutableIntStateOf(0)
 		private set
 
-	/** Lets go of the keybind or keys held down while the activation key is; called when it is let go. */
+	/** Lets go of the keybind or keys held down while the activation key is. */
 	private var heldRelease: (() -> Unit)? = null
 	private var tickedSincePress = false
 	private var releaseWanted = false
@@ -49,14 +49,13 @@ object TabGui {
 	private val idleSeconds: Float
 		get() = if (keysDown.isNotEmpty() || heldRelease != null) 0f else (System.nanoTime() - lastInput) / 1e9f
 
-	/** Whether the TabGUI is hidden after the configured time without input. */
 	val idleHidden: Boolean get() = TabGuiConfig.hideAfter?.let { idleSeconds >= it } ?: false
 
 	fun init() {
 		EventManager.register(TickEvent.Start::class.java, Runnable { if (heldRelease != null) tickedSincePress = true })
 		// A quick tap still holds the key for one game tick, so actions that read the held state (jump, sneak) run
 		EventManager.register(TickEvent.End::class.java, Runnable {
-			if (releaseWanted && tickedSincePress) releaseKey()
+			if (releaseWanted && tickedSincePress) release()
 			heldMessage?.let { if (--ticksToRepeat <= 0) send(it) }
 			if (!resetSinceInput && TabGuiConfig.resetAfter?.let { idleSeconds >= it } == true) {
 				resetSinceInput = true
@@ -79,16 +78,8 @@ object TabGui {
 			heldMessage = null
 			if (heldRelease == null) return
 			releaseWanted = true
-			if (tickedSincePress) releaseKey()
+			if (tickedSincePress) release()
 		}
-	}
-
-	private fun releaseKey() {
-		val release = heldRelease
-		heldRelease = null
-		release?.invoke()
-		releaseWanted = false
-		tickedSincePress = false
 	}
 
 	/** Redraws the HUD without changing any state, e.g. after a style option changed. */
@@ -115,20 +106,24 @@ object TabGui {
 		version++
 	}
 
+	private fun release() {
+		val release = heldRelease
+		heldRelease = null
+		release?.invoke()
+		releaseWanted = false
+		tickedSincePress = false
+	}
+
 	private fun activate(node: Node) {
+		release()
 		when (node) {
 			is Node.Keybind -> {
 				val key = KeyMapping.get(node.mapping) ?: return
-				releaseKey()
 				key.clickCount++
 				key.setDown(true)
 				heldRelease = { key.setDown(false) }
 			}
-			is Node.Chord -> {
-				releaseKey()
-				heldRelease = press(node)
-			}
-			// Once per press, like CommandKeys' Send mode
+			is Node.Chord -> heldRelease = press(node)
 			// Sent on press, then again every repeat delay while held
 			is Node.Message -> {
 				heldMessage = node
@@ -157,28 +152,28 @@ object TabGui {
 		fun key(code: Int, action: Int) =
 			mc.keyboardHandler.keyPress(window, action, KeyEvent(code, SDLKeyboard.SDL_GetKeyFromScancode(code, 0.toShort(), false), mods))
 		fun mouse(button: Int, action: Int) = mc.mouseHandler.onButton(window, MouseButtonInfo(button, mods), action)
-		simulating(Runnable {
+		simulate {
 			for (code in keys) {
 				mods = mods or sdlModifier(code)
 				key(code, InputConstants.PRESS)
 			}
 			for (button in chord.mouse) mouse(button, InputConstants.PRESS)
-		})
+		}
 		return {
-			simulating(Runnable {
+			simulate {
 				for (button in chord.mouse.asReversed()) mouse(button, InputConstants.RELEASE)
 				for (code in keys.asReversed()) {
 					mods = mods and sdlModifier(code).inv()
 					key(code, InputConstants.RELEASE)
 				}
-			})
+			}
 		}
 	}
 
-	private fun simulating(block: Runnable) {
+	private inline fun simulate(block: () -> Unit) {
 		simulating = true
 		try {
-			block.run()
+			block()
 		} finally {
 			simulating = false
 		}
@@ -205,14 +200,15 @@ object TabGui {
 
 	private fun buildTree() = Node.Category(nodes(TabGuiConfig.rootEntries, emptySet()))
 
-	/** Turns [entries] into nodes, skipping switched-off and deleted categories and any category already in [path]. */
+	/** Turns [entries] into nodes, skipping empty entries, switched-off and deleted categories, and any category already in [path]. */
 	private fun nodes(entries: List<Entry>, path: Set<String>): MutableList<Node> = entries.mapNotNullTo(mutableListOf()) { entry ->
+		val name = entry.name.ifBlank { null }
 		when (entry) {
-			is Entry.Key -> Node.Keybind(entry.mapping, entry.name.ifBlank { null })
-			is Entry.Chord -> Node.Chord(entry.keys, entry.mouse, entry.mods, entry.name.ifBlank { null }).takeIf { entry.keys.isNotEmpty() || entry.mouse.isNotEmpty() }
-			is Entry.Message -> entry.text.takeIf(String::isNotBlank)?.let { Node.Message(it, entry.name.ifBlank { null }) }
+			is Entry.Key -> Node.Keybind(entry.mapping, name)
+			is Entry.Chord -> if (entry.keys.isEmpty() && entry.mouse.isEmpty()) null else Node.Chord(entry.keys, entry.mouse, entry.mods, name)
+			is Entry.Message -> if (entry.text.isBlank()) null else Node.Message(entry.text, name)
 			is Entry.Category -> TabGuiConfig.slot(entry.id)?.takeIf { it.used && it.shown && entry.id !in path }?.let { slot ->
-				Node.Category(nodes(slot.entries, path + entry.id), entry.name.ifBlank { slot.name }.ifBlank { null })
+				Node.Category(nodes(slot.entries, path + entry.id), name ?: slot.name.ifBlank { null })
 			}
 		}
 	}
