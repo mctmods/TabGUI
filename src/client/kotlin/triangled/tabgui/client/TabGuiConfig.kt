@@ -8,6 +8,7 @@ import org.polyfrost.oneconfig.api.config.v1.MetaKeys
 import org.polyfrost.oneconfig.api.config.v1.Properties
 import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.config.v1.Tree
+import org.polyfrost.oneconfig.api.config.v1.Visualizer
 import org.polyfrost.oneconfig.api.config.v1.button
 import org.polyfrost.oneconfig.api.config.v1.hidden
 import org.polyfrost.oneconfig.api.config.v1.keybind
@@ -42,6 +43,9 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	val enabled: Boolean get() = tree?.getProp("enabled")?.get() as? Boolean ?: true
 
+	/** Game ticks between sends of a held message; a tick is 0.05s. */
+	val repeatTicks: Int get() = (((tree?.getProp("repeatDelay")?.get() as? Float) ?: 1f) * 20).toInt().coerceAtLeast(1)
+
 	/** The top level of the TabGUI. */
 	@Suppress("UNCHECKED_CAST")
 	val rootEntries: List<Entry> get() = ((tree?.getProp(TOP, "root")?.get() as Array<String>?) ?: emptyArray()).map(Entry::decode)
@@ -68,6 +72,19 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		for ((index, defaults) in (0 until MAX_CATEGORIES).map { it to DEFAULTS.getOrNull(it) }) put(categoryGroup(index, defaults))
 		button("add", "Categories", "Add category", "Adds an empty category and puts it at the end of the top level", "General", TABS) { addCategory() }
 		for ((id, title, default) in navKeys) keybind(id, title, default, category = "General", subcategory = "Controls")
+		// A number field rather than a slider: the range is too wide to pick short delays on a slider
+		put(Properties.simple(
+			"repeatDelay", "Message repeat delay",
+			"Seconds between sends of a message while the activation key is held. Servers may kick for chat spam below about 0.5s",
+			1f, Float::class.java,
+		).apply {
+			this[MetaKeys.VISUALIZER] = Visualizer.NumberVisualizer::class.java
+			this[MetaKeys.MIN] = 0.1f
+			this[MetaKeys.MAX] = 86_400f // one day
+			this[MetaKeys.UNIT] = "s"
+			this[MetaKeys.CATEGORY] = "General"
+			this[MetaKeys.SUBCATEGORY] = "Controls"
+		})
 		val changed = Predicate<Any?> { TabGui.changed(); false }
 		@Suppress("UNCHECKED_CAST")
 		onAll { _, node -> (node as? Tree)?.onAll { _, child -> (child as? Property<Any?>)?.addCallback(changed) } }

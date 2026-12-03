@@ -24,7 +24,8 @@ import triangled.tabgui.model.Node
 class TabGuiClientGameTest : FabricClientGameTest {
 	override fun runTest(context: ClientGameTestContext) {
 		check(!shown(context)) { "HUD hidden before any world is loaded" }
-		context.worldBuilder().create().use { world ->
+		// Cheats on, so a command entry can be checked through its effect
+		context.worldBuilder().adjustSettings { it.setAllowCommands(true) }.create().use { world ->
 			world.connection.waitForChunksRender()
 			check(shown(context)) { "HUD shown once the world has loaded" }
 
@@ -59,6 +60,23 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.waitTicks(2)
 			check(!context.computeOnClient<Boolean, RuntimeException> { it.options.keyShift.isDown }) { "Sneak is let go with the activation key" }
 			tap(context, InputConstants.KEY_UP)
+
+			// Holding the activation key on a message sends it again every repeat delay (0.5s here)
+			context.runOnClient<RuntimeException> {
+				TabGuiConfig.tree.getProp("repeatDelay")!!.setAs(0.5f)
+				TabGuiConfig.tree.getProp("category1", "entries")!!.setAs(arrayOf("msg:/experience add @s 1 levels"))
+			}
+			tap(context, InputConstants.KEY_DOWN)
+			tap(context, InputConstants.KEY_RIGHT)
+			check(path(context) == listOf("Chat" to 1, "/experience add @s 1 levels" to 0)) { "on the message entry, got ${path(context)}" }
+			val levelsBefore = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel }
+			context.input.holdKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(45) // let go between sends, so the count does not depend on a race with the 50th tick
+			context.input.releaseKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(30)
+			val sends = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel } - levelsBefore
+			check(sends == 5) { "a held message is sent on press and then every repeat delay until let go, sent $sends times" }
+			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp("category1", "entries")!!.setAs(arrayOf("msg:/help")) }
 
 			tap(context, InputConstants.KEY_LEFT)
 

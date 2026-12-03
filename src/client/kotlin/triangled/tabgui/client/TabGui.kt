@@ -24,10 +24,17 @@ object TabGui {
 	private var tickedSincePress = false
 	private var releaseWanted = false
 
+	/** The message sent again while the activation key is held, and the ticks until it is. */
+	private var heldMessage: Node.Message? = null
+	private var ticksToRepeat = 0
+
 	fun init() {
 		EventManager.register(TickEvent.Start::class.java, Runnable { if (heldKey != null) tickedSincePress = true })
 		// A quick tap still holds the key for one game tick, so actions that read the held state (jump, sneak) run
-		EventManager.register(TickEvent.End::class.java, Runnable { if (releaseWanted && tickedSincePress) releaseKey() })
+		EventManager.register(TickEvent.End::class.java, Runnable {
+			if (releaseWanted && tickedSincePress) releaseKey()
+			heldMessage?.let { if (--ticksToRepeat <= 0) send(it) }
+		})
 	}
 
 	fun up() = navigate { it.up() }
@@ -39,7 +46,9 @@ object TabGui {
 	/** The activation key: [pressed] is false when it is let go, which lets go of a held keybind too. */
 	fun right(pressed: Boolean) {
 		if (pressed) navigate { nav -> nav.right()?.let(::activate) }
-		else if (heldKey != null) {
+		else {
+			heldMessage = null
+			if (heldKey == null) return
 			releaseWanted = true
 			if (tickedSincePress) releaseKey()
 		}
@@ -78,15 +87,23 @@ object TabGui {
 				key.setDown(true)
 				heldKey = key
 			}
+			// Once per press, like CommandKeys' Send mode
+			// Sent on press, then again every repeat delay while held
 			is Node.Message -> {
-				val connection = Minecraft.getInstance().player?.connection ?: return
-				val text = node.text.trim()
-				when {
-					text.startsWith("/") -> connection.sendCommand(text.drop(1))
-					text.isNotEmpty() -> connection.sendChat(text)
-				}
+				heldMessage = node
+				send(node)
 			}
 			is Node.Category -> Unit
+		}
+	}
+
+	private fun send(message: Node.Message) {
+		ticksToRepeat = TabGuiConfig.repeatTicks
+		val connection = Minecraft.getInstance().player?.connection ?: return
+		val text = message.text.trim()
+		when {
+			text.startsWith("/") -> connection.sendCommand(text.drop(1))
+			text.isNotEmpty() -> connection.sendChat(text)
 		}
 	}
 

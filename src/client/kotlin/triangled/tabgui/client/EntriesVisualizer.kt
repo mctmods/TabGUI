@@ -63,7 +63,10 @@ class EntriesVisualizer : Visualizer {
 					val categoryLabel = { id: String -> categories[id] ?: "Deleted category" }
 					when (entry) {
 						is Entry.Key -> Select(entry.mapping, mappings, { replace(entry.copy(mapping = it).encode()) }, Modifier.weight(2f), label = ::keyLabel)
-						is Entry.Message -> TextField(entry.text, { replace(entry.copy(text = it).encode()) }, Modifier.weight(2f), placeholder = "Chat message or /command")
+						is Entry.Message -> {
+							TextField(entry.text, { replace(entry.copy(text = it).encode()) }, Modifier.weight(2f), placeholder = "Chat message or /command")
+							Select(entry.repeatTicks, REPEAT_CHOICES, { replace(entry.copy(repeatTicks = it).encode()) }, Modifier.weight(1f), label = ::repeatLabel)
+						}
 						is Entry.Category -> Select(entry.id, categories.keys.toList(), { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = categoryLabel)
 					}
 					// The name shown in the TabGUI; empty keeps the default, which the placeholder shows
@@ -90,6 +93,15 @@ class EntriesVisualizer : Visualizer {
 	}
 }
 
+/** Like CommandKeys: send once per activation, or repeat until activated again. In ticks; 0 sends once. */
+private val REPEAT_CHOICES = listOf(0, 10, 20, 40, 100, 200, 600, 1200)
+
+private fun repeatLabel(ticks: Int): String = when {
+	ticks <= 0 -> "Send once"
+	ticks < 1200 -> "Repeat every ${(ticks / 20.0).toString().removeSuffix(".0")}s"
+	else -> "Repeat every ${ticks / 1200}min"
+}
+
 /** One stored entry, as JSON: its type, its value and the user's name for it (blank means the default name). */
 sealed class Entry {
 	abstract val name: String
@@ -100,7 +112,8 @@ sealed class Entry {
 		override fun named(name: String) = copy(name = name)
 	}
 
-	data class Message(val text: String, override val name: String = "") : Entry() {
+	/** [repeatTicks] above zero makes activating it start repeating every that many ticks, until activated again. */
+	data class Message(val text: String, override val name: String = "", val repeatTicks: Int = 0) : Entry() {
 		override fun named(name: String) = copy(name = name)
 	}
 
@@ -118,6 +131,7 @@ sealed class Entry {
 		json.addProperty("type", type)
 		json.addProperty("value", value)
 		if (name.isNotBlank()) json.addProperty("name", name)
+		if (this is Message && repeatTicks > 0) json.addProperty("repeat", repeatTicks)
 	}.toString()
 
 	companion object {
@@ -134,7 +148,7 @@ sealed class Entry {
 			return when (json["type"]?.asString) {
 				"key" -> Key(value, name)
 				"category" -> Category(value, name)
-				else -> Message(value, name)
+				else -> Message(value, name, json["repeat"]?.asInt ?: 0)
 			}
 		}
 	}
