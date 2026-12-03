@@ -26,6 +26,7 @@ import org.polyfrost.oneconfig.api.config.v1.annotations.Color
 import org.polyfrost.oneconfig.api.config.v1.annotations.Slider
 import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.Hud
+import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
 import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
 import org.polyfrost.oneconfig.api.ui.v1.platform.OneConfigScreens
 import triangled.tabgui.model.Node
@@ -42,11 +43,17 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	@field:Color(title = "Selected text", category = "General", subcategory = "Selection")
 	var selectedLabelColor: PolyColor = PolyColor.WHITE
 
-	@field:Slider(title = "Arrow gap", category = "General", subcategory = "Layout", description = "Space between the longest name and the > marker", min = 0f, max = 20f, step = 1f)
+	@field:Slider(title = "Arrow gap", category = "General", subcategory = "Layout", description = "Space between the longest name and the > or < marker", min = 0f, max = 20f, step = 1f)
 	var arrowGap: Float = 8f
 
 	@field:Slider(title = "Column gap", category = "General", subcategory = "Layout", description = "Space between the columns of opened categories", min = 0f, max = 20f, step = 1f)
 	var columnGap: Float = 2f
+
+	@field:Slider(title = "Row padding X", category = "General", subcategory = "Layout", description = "Space left and right of each row's text", min = 0f, max = 20f, step = 0.5f)
+	var rowPaddingX: Float = 2f
+
+	@field:Slider(title = "Row padding Y", category = "General", subcategory = "Layout", description = "Space above and below each row's text", min = 0f, max = 20f, step = 0.5f)
+	var rowPaddingY: Float = 2f
 
 	@field:Slider(title = "Selected row radius", category = "General", subcategory = "Selection", description = "Corner radius of the selected row's background", min = 0f, max = 10f, step = 0.5f)
 	var highlightRadius: Float = 0f
@@ -54,7 +61,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	// These are plain fields, not Compose state, so redraw when the HUD editor changes one
 	@Suppress("UNCHECKED_CAST") // the callback ignores the value, so its type does not matter
 	override fun addCallbacks(tree: Tree) {
-		for (id in arrayOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "highlightRadius")) {
+		for (id in arrayOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "rowPaddingX", "rowPaddingY", "highlightRadius")) {
 			(tree.getProp(id) as Property<Any?>?)?.addCallback(Predicate { TabGui.redraw(); false })
 		}
 	}
@@ -79,16 +86,22 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 		TabGui.version // redraw on navigation and edits
 		// Built here (OneConfig's style fields are Compose state) and passed down, since Compose skips a Row whose
 		// arguments are unchanged and would miss a change to the plain selection-color fields
-		val style = RowStyle(textStyle(), highlightColor, selectedLabelColor, arrowGap, highlightRadius)
+		// Opened columns grow away from the growth anchor: right to left when anchored right, and lined up on its
+		// vertical edge so they grow up from a bottom anchor
+		val anchor = effectiveGrowthAnchor
+		val rightToLeft = anchor == HudAnchor.TopRight || anchor == HudAnchor.Right || anchor == HudAnchor.BottomRight
+		val columnAlign = anchor.toAlign() ?: PolyAlign.TopLeft // never Auto, since effective
+		val style = RowStyle(textStyle(), highlightColor, selectedLabelColor, arrowGap, highlightRadius, rowPaddingX, rowPaddingY, rightToLeft)
+		val columns = TabGui.navigator.columns
 		NodeRow(gap = columnGap) {
-			for ((category, selected) in TabGui.navigator.columns) {
+			for ((category, selected) in if (rightToLeft) columns.asReversed() else columns) {
 				// Only the root can be an open empty category, since the navigator never enters one
 				val names = category.children.map { it.displayName() }.ifEmpty { listOf(EMPTY_HINT) }
-				// Every row gets the width of the longest name, plus one space and the ">" marker if any row has one
-				val arrowSpace = if (category.children.any { it is Node.Category }) style.arrowGap + measure(">", style.text) else 0f
+				// Every row gets the width of the longest name, plus the arrow gap and marker if any row has one
+				val arrowSpace = if (category.children.any { it is Node.Category }) style.arrowGap + measure(style.arrow, style.text) else 0f
 				val contentWidth = names.maxOf { measure(it, style.text) } + arrowSpace
 				// OneConfig's padding settings go around each column; clipping keeps the highlight inside rounded corners
-				NodeColumn(modifier = hudBackground().clip(bgRadius).padding(PolyInsets(padLeft, padTop, padRight, padBottom))) {
+				NodeColumn(modifier = hudBackground().clip(bgRadius).align(columnAlign).padding(PolyInsets(padLeft, padTop, padRight, padBottom))) {
 					if (category.children.isEmpty()) Row(EMPTY_HINT, contentWidth, false, false, style)
 					category.children.forEachIndexed { i, node -> Row(names[i], contentWidth, i == selected, node is Node.Category, style) }
 				}
@@ -100,10 +113,11 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	private fun Row(text: String, contentWidth: Float, selected: Boolean, isCategory: Boolean, style: RowStyle) {
 		// null keeps OneConfig's text color (including chroma); the selected row uses our own color
 		val color = if (selected) style.selectedLabel else null
-		NodeBox(PolyModifier.background(if (selected) style.highlight else PolyColor.TRANSPARENT, style.highlightRadius).padding(ROW_PADDING)) {
+		NodeBox(PolyModifier.background(if (selected) style.highlight else PolyColor.TRANSPARENT, style.highlightRadius).padding(style.paddingX, style.paddingY)) {
 			NodeBox(PolyModifier.width(contentWidth)) {
-				StyledText(text, color, style.text)
-				if (isCategory) NodeBox(PolyModifier.align(PolyAlign.Right)) { StyledText(">", color, style.text) }
+				// Right to left mirrors the row: name on the right, "<" on the left
+				NodeBox(PolyModifier.align(if (style.rightToLeft) PolyAlign.TopRight else PolyAlign.TopLeft)) { StyledText(text, color, style.text) }
+				if (isCategory) NodeBox(PolyModifier.align(if (style.rightToLeft) PolyAlign.Left else PolyAlign.Right)) { StyledText(style.arrow, color, style.text) }
 			}
 		}
 	}
@@ -174,10 +188,20 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 		}
 	}
 
-	private data class RowStyle(val text: TextStyle, val highlight: PolyColor, val selectedLabel: PolyColor, val arrowGap: Float, val highlightRadius: Float)
+	private data class RowStyle(
+		val text: TextStyle,
+		val highlight: PolyColor,
+		val selectedLabel: PolyColor,
+		val arrowGap: Float,
+		val highlightRadius: Float,
+		val paddingX: Float,
+		val paddingY: Float,
+		val rightToLeft: Boolean,
+	) {
+		val arrow get() = if (rightToLeft) "<" else ">"
+	}
 
 	private companion object {
-		const val ROW_PADDING = 2f
 		const val POPPINS_SIZE = 8f // OneConfig's TextHud size for Poppins at scale 1
 		const val EMPTY_HINT = "No tabs (Right Shift > TabGUI)"
 	}

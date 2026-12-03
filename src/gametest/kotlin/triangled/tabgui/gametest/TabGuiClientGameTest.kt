@@ -9,6 +9,7 @@ import net.minecraft.client.CameraType
 import org.polyfrost.compose.render.PolyColor
 import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.hud.v1.Font
+import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
 import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
 import org.polyfrost.oneconfig.api.ui.v1.OneConfigUI
 import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigDestination
@@ -92,9 +93,36 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			tap(context, InputConstants.KEY_RIGHT)
 			context.waitTicks(2)
 			context.takeScreenshot("tabgui-3d-padding-gap")
+
 			tap(context, InputConstants.KEY_LEFT)
 			context.waitTick()
 			check(path(context) == listOf("Keys" to 0)) { "left closes the category, got ${path(context)}" }
+
+			// Row paddings apply, and a bottom-right growth anchor mirrors the TabGUI: columns open right to left with
+			// "<" markers, lined up at the bottom (Keys gets a third row so the columns differ in height)
+			context.runOnClient<RuntimeException> {
+				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf("key:key.togglePerspective", "key:key.sneak", "key:key.jump"))
+				TabGUIClient.hud.apply {
+					tree.getProp("rowPaddingX")!!.setAs(6f)
+					tree.getProp("rowPaddingY")!!.setAs(4f)
+					setGrowthAnchorKeepingPosition(HudAnchor.BottomRight)
+					val window = it.window
+					setAbsolutePosition(window.guiScaledWidth - scaledWidth - 4f, window.guiScaledHeight / 2f - scaledHeight)
+				}
+			}
+			tap(context, InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			context.takeScreenshot("tabgui-3e-bottom-right-anchor")
+			tap(context, InputConstants.KEY_LEFT)
+			context.runOnClient<RuntimeException> {
+				TabGuiConfig.tree.getProp("category0", "entries")!!.setAs(arrayOf("key:key.togglePerspective", "key:key.sneak"))
+				TabGUIClient.hud.apply {
+					tree.getProp("rowPaddingX")!!.setAs(2f)
+					tree.getProp("rowPaddingY")!!.setAs(2f)
+					setGrowthAnchorKeepingPosition(HudAnchor.Auto)
+					setAbsolutePosition(4f, 4f)
+				}
+			}
 
 			// Style options live in the HUD's own settings and redraw it when changed
 			context.runOnClient<RuntimeException> {
