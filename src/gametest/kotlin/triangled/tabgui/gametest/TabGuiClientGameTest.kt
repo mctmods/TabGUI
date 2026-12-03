@@ -110,8 +110,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.runOnClient<RuntimeException> {
 				setEntries("category0", "key:key.togglePerspective", "key:key.sneak", "key:key.jump")
 				TabGUIClient.hud.apply {
-					tree.getProp("rowPaddingX")!!.setAs(6f)
-					tree.getProp("rowPaddingY")!!.setAs(4f)
+					for ((id, value) in listOf("Left" to 10f, "Top" to 4f, "Right" to 2f, "Bottom" to 6f)) tree.getProp("rowPadding$id")!!.setAs(value)
 					setGrowthAnchorKeepingPosition(HudAnchor.BottomRight)
 					val window = it.window
 					setAbsolutePosition(window.guiScaledWidth - scaledWidth - 4f, window.guiScaledHeight / 2f - scaledHeight)
@@ -124,8 +123,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.runOnClient<RuntimeException> {
 				setEntries("category0", *DEFAULT_KEYS)
 				TabGUIClient.hud.apply {
-					tree.getProp("rowPaddingX")!!.setAs(2f)
-					tree.getProp("rowPaddingY")!!.setAs(2f)
+					for (id in listOf("Left", "Top", "Right", "Bottom")) tree.getProp("rowPadding$id")!!.setAs(2f)
 					setGrowthAnchorKeepingPosition(HudAnchor.Auto)
 					setAbsolutePosition(4f, 4f)
 				}

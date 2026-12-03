@@ -49,11 +49,17 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	@field:Slider(title = "Column gap", category = "General", subcategory = "Layout", description = "Space between the columns of opened categories", min = 0f, max = 20f, step = 1f)
 	var columnGap: Float = 2f
 
-	@field:Slider(title = "Row padding X", category = "General", subcategory = "Layout", description = "Space left and right of each row's text", min = 0f, max = 20f, step = 0.5f)
-	var rowPaddingX: Float = 2f
+	@field:Slider(title = "Row padding left", category = "General", subcategory = "Layout", description = "Space left of each row's text", min = 0f, max = 20f, step = 0.5f)
+	var rowPaddingLeft: Float = 2f
 
-	@field:Slider(title = "Row padding Y", category = "General", subcategory = "Layout", description = "Space above and below each row's text", min = 0f, max = 20f, step = 0.5f)
-	var rowPaddingY: Float = 2f
+	@field:Slider(title = "Row padding top", category = "General", subcategory = "Layout", description = "Space above each row's text", min = 0f, max = 20f, step = 0.5f)
+	var rowPaddingTop: Float = 2f
+
+	@field:Slider(title = "Row padding right", category = "General", subcategory = "Layout", description = "Space right of each row's text", min = 0f, max = 20f, step = 0.5f)
+	var rowPaddingRight: Float = 2f
+
+	@field:Slider(title = "Row padding bottom", category = "General", subcategory = "Layout", description = "Space below each row's text", min = 0f, max = 20f, step = 0.5f)
+	var rowPaddingBottom: Float = 2f
 
 	@field:Slider(title = "Selected row radius", category = "General", subcategory = "Selection", description = "Corner radius of the selected row's background", min = 0f, max = 10f, step = 0.5f)
 	var highlightRadius: Float = 0f
@@ -61,7 +67,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	// These are plain fields, not Compose state, so redraw when the HUD editor changes one
 	@Suppress("UNCHECKED_CAST") // the callback ignores the value, so its type does not matter
 	override fun addCallbacks(tree: Tree) {
-		for (id in arrayOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "rowPaddingX", "rowPaddingY", "highlightRadius")) {
+		for (id in arrayOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "rowPaddingLeft", "rowPaddingTop", "rowPaddingRight", "rowPaddingBottom", "highlightRadius")) {
 			(tree.getProp(id) as Property<Any?>?)?.addCallback(Predicate { TabGui.redraw(); false })
 		}
 	}
@@ -89,7 +95,8 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 		val rightToLeft = anchor == HudAnchor.TopRight || anchor == HudAnchor.Right || anchor == HudAnchor.BottomRight
 		val columnAlign = anchor.toAlign() ?: PolyAlign.TopLeft // never Auto, since effective
 		// Passed down whole, since Compose skips a Row whose arguments are unchanged and would miss a plain field's change
-		val style = RowStyle(textStyle(), highlightColor, selectedLabelColor, arrowGap, highlightRadius, rowPaddingX, rowPaddingY, rightToLeft)
+		val padding = PolyInsets(rowPaddingLeft, rowPaddingTop, rowPaddingRight, rowPaddingBottom)
+		val style = RowStyle(textStyle(), highlightColor, selectedLabelColor, arrowGap, highlightRadius, padding, rightToLeft)
 		val columns = TabGui.navigator.columns
 		NodeRow(gap = columnGap) {
 			for ((category, selected) in if (rightToLeft) columns.asReversed() else columns) {
@@ -111,7 +118,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	private fun Row(text: String, contentWidth: Float, selected: Boolean, isCategory: Boolean, style: RowStyle) {
 		// null keeps OneConfig's text color (including chroma); the selected row uses our own color
 		val color = if (selected) style.selectedLabel else null
-		NodeBox(PolyModifier.background(if (selected) style.highlight else PolyColor.TRANSPARENT, style.highlightRadius).padding(style.paddingX, style.paddingY)) {
+		NodeBox(PolyModifier.background(if (selected) style.highlight else PolyColor.TRANSPARENT, style.highlightRadius).padding(style.padding)) {
 			NodeBox(PolyModifier.width(contentWidth)) {
 				// Right to left mirrors the row: name on the right, "<" on the left
 				NodeBox(PolyModifier.align(if (style.rightToLeft) PolyAlign.TopRight else PolyAlign.TopLeft)) { StyledText(text, color, style.text) }
@@ -192,8 +199,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 		val selectedLabel: PolyColor,
 		val arrowGap: Float,
 		val highlightRadius: Float,
-		val paddingX: Float,
-		val paddingY: Float,
+		val padding: PolyInsets,
 		val rightToLeft: Boolean,
 	) {
 		val arrow get() = if (rightToLeft) "<" else ">"
