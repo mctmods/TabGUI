@@ -6,6 +6,7 @@ import com.mojang.blaze3d.platform.InputConstants
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.CameraType
+import net.minecraft.client.gui.screens.ChatScreen
 import net.minecraft.client.input.KeyEvent
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.compose.render.PolyColor
@@ -140,6 +141,11 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			check(path(context) == listOf("Keys" to 0)) { "idle resets to the first row, got ${path(context)}" }
 			check(!shown(context)) { "idle hides the TabGUI" }
 			context.takeScreenshot("tabgui-3f-idle-hidden")
+			// Arrow keys typed in another screen are not TabGUI input, so they neither show nor reset it
+			context.setScreen { ChatScreen("", false) }
+			tap(context, InputConstants.KEY_UP)
+			context.setScreen { null }
+			check(!shown(context)) { "arrows in another screen leave the TabGUI hidden" }
 			tap(context, InputConstants.KEY_DOWN)
 			check(shown(context)) { "a key press shows the TabGUI again" }
 			tap(context, InputConstants.KEY_UP) // back to Keys for the steps below

@@ -94,9 +94,12 @@ object TabGui {
 		version++
 	}
 
-	/** Call on every press and release of a navigation key; restarts the inactivity timers. */
+	/**
+	 * Call on every press and release of a navigation key; restarts the inactivity timers. A release whose press was
+	 * not input, such as an arrow typed in another screen, is ignored.
+	 */
 	fun input(key: String, pressed: Boolean) {
-		if (pressed) keysDown += key else keysDown -= key
+		if (pressed) keysDown += key else if (!keysDown.remove(key)) return
 		lastInput = System.nanoTime()
 		resetSinceInput = false
 	}
