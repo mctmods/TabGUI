@@ -35,6 +35,15 @@ class NavigatorTest {
 	}
 
 	@Test
+	fun resetClosesAllAndSelectsFirst() {
+		val nav = Navigator(root)
+		nav.right()
+		nav.down()
+		nav.reset()
+		assertEquals(listOf(root to 0), nav.columns)
+	}
+
+	@Test
 	fun emptyCategoryIsNotEntered() {
 		val nav = Navigator(root)
 		nav.down()

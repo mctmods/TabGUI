@@ -74,7 +74,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	@OptIn(ExperimentalOneConfigUiApi::class)
 	override fun shouldShow(): Boolean {
 		val screen = OneConfigScreens.current()
-		return TabGuiConfig.enabled && Minecraft.getInstance().player != null && screen !is LevelLoadingScreen && screen !is ProgressScreen
+		return TabGuiConfig.enabled && !TabGui.idleHidden && Minecraft.getInstance().player != null && screen !is LevelLoadingScreen && screen !is ProgressScreen
 	}
 
 	override fun defaultPosition() = 4f to 4f

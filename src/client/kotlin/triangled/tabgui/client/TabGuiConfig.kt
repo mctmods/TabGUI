@@ -43,6 +43,15 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	val enabled: Boolean get() = tree?.getProp("enabled")?.get() as? Boolean ?: true
 
+	/** Idle seconds before the TabGUI hides, or null when it never does. */
+	val hideAfter: Float? get() = idleOption("hideAfter")
+
+	/** Idle seconds before the TabGUI closes every column and selects the first row, or null when it never does. */
+	val resetAfter: Float? get() = idleOption("resetAfter")
+
+	/** 0 means off. */
+	private fun idleOption(id: String): Float? = (tree?.getProp(id)?.get() as? Float)?.takeIf { it > 0f }
+
 	/** Game ticks between sends of a held message; a tick is 0.05s. */
 	val repeatTicks: Int get() = (((tree?.getProp("repeatDelay")?.get() as? Float) ?: 1f) * 20).toInt().coerceAtLeast(1)
 
@@ -72,23 +81,37 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		for ((index, defaults) in (0 until MAX_CATEGORIES).map { it to DEFAULTS.getOrNull(it) }) put(categoryGroup(index, defaults))
 		button("add", "Categories", "Add category", "Adds an empty category and puts it at the end of the top level", "General", TABS) { addCategory() }
 		for ((id, title, default) in navKeys) keybind(id, title, default, category = "General", subcategory = "Controls")
-		// A number field rather than a slider: the range is too wide to pick short delays on a slider
-		put(Properties.simple(
+		put(secondsField(
 			"repeatDelay", "Message repeat delay",
 			"Seconds between sends of a message while the activation key is held. Servers may kick for chat spam below about 0.5s",
-			1f, Float::class.java,
-		).apply {
-			this[MetaKeys.VISUALIZER] = Visualizer.NumberVisualizer::class.java
-			this[MetaKeys.MIN] = 0.1f
-			this[MetaKeys.MAX] = 86_400f // one day
-			this[MetaKeys.UNIT] = "s"
-			this[MetaKeys.CATEGORY] = "General"
-			this[MetaKeys.SUBCATEGORY] = "Controls"
-		})
+			1f, min = 0.1f, subcategory = "Controls",
+		))
+		// Idle means no navigation key pressed and no keybind or message held through the TabGUI
+		put(secondsField(
+			"hideAfter", "Hide when idle",
+			"Seconds without input before the TabGUI hides until a navigation key is pressed. 0 never hides it",
+			0f, min = 0f, subcategory = IDLE,
+		))
+		put(secondsField(
+			"resetAfter", "Reset when idle",
+			"Seconds without input before every opened category closes and the first row is selected. 0 never resets",
+			0f, min = 0f, subcategory = IDLE,
+		))
 		val changed = Predicate<Any?> { TabGui.changed(); false }
 		@Suppress("UNCHECKED_CAST")
 		onAll { _, node -> (node as? Tree)?.onAll { _, child -> (child as? Property<Any?>)?.addCallback(changed) } }
 	}
+
+	// A number field rather than a slider: the range is too wide to pick short delays on a slider
+	private fun secondsField(id: String, title: String, description: String, default: Float, min: Float, subcategory: String) =
+		Properties.simple(id, title, description, default, Float::class.java).apply {
+			this[MetaKeys.VISUALIZER] = Visualizer.NumberVisualizer::class.java
+			this[MetaKeys.MIN] = min
+			this[MetaKeys.MAX] = 86_400f // one day
+			this[MetaKeys.UNIT] = "s"
+			this[MetaKeys.CATEGORY] = "General"
+			this[MetaKeys.SUBCATEGORY] = subcategory
+		}
 
 	private fun addCategory() {
 		val slots = (0 until MAX_CATEGORIES).mapNotNull(::slot)
@@ -157,11 +180,12 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	/** [action] runs on press with true and on release with false. */
 	private fun navKey(key: Int, name: String, action: (Boolean) -> Boolean): OneConfigKeybind =
-		KeybindHelper.builder().key(key).name("TabGUI $name").category("TabGUI").action(action).register()
+		KeybindHelper.builder().key(key).name("TabGUI $name").category("TabGUI").action { pressed -> TabGui.input(name, pressed); action(pressed) }.register()
 
 	const val OWNER = "owner"
 	const val TOP = "top"
 	private const val TABS = "Tabs"
+	private const val IDLE = "Inactivity"
 	private const val ENABLED = "enabled"
 
 	private class Defaults(val name: String, val entries: List<Entry>)

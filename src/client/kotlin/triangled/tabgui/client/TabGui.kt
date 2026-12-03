@@ -28,12 +28,31 @@ object TabGui {
 	private var heldMessage: Node.Message? = null
 	private var ticksToRepeat = 0
 
+	/** Navigation keys held down, by name; a set so a missed release clears on the next press and release. */
+	private val keysDown = mutableSetOf<String>()
+
+	/** When a navigation key was last pressed or let go; [System.nanoTime]. */
+	private var lastInput = System.nanoTime()
+	private var resetSinceInput = false
+
+	/** Seconds since the last input; none pass while a navigation key, or a keybind it holds, is down. */
+	private val idleSeconds: Float
+		get() = if (keysDown.isNotEmpty() || heldKey != null) 0f else (System.nanoTime() - lastInput) / 1e9f
+
+	/** Whether the TabGUI is hidden after the configured time without input. */
+	val idleHidden: Boolean get() = TabGuiConfig.hideAfter?.let { idleSeconds >= it } ?: false
+
 	fun init() {
 		EventManager.register(TickEvent.Start::class.java, Runnable { if (heldKey != null) tickedSincePress = true })
 		// A quick tap still holds the key for one game tick, so actions that read the held state (jump, sneak) run
 		EventManager.register(TickEvent.End::class.java, Runnable {
 			if (releaseWanted && tickedSincePress) releaseKey()
 			heldMessage?.let { if (--ticksToRepeat <= 0) send(it) }
+			if (!resetSinceInput && TabGuiConfig.resetAfter?.let { idleSeconds >= it } == true) {
+				resetSinceInput = true
+				navigator.reset()
+				version++
+			}
 		})
 	}
 
@@ -70,6 +89,13 @@ object TabGui {
 	fun changed() {
 		navigator.root = buildTree()
 		version++
+	}
+
+	/** Call on every press and release of a navigation key; restarts the inactivity timers. */
+	fun input(key: String, pressed: Boolean) {
+		if (pressed) keysDown += key else keysDown -= key
+		lastInput = System.nanoTime()
+		resetSinceInput = false
 	}
 
 	private fun navigate(action: (Navigator) -> Unit) {

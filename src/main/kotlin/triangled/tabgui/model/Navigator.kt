@@ -8,9 +8,7 @@ class Navigator(root: Node.Category) {
 	var root: Node.Category = root
 		set(value) {
 			field = value
-			open.clear()
-			selected.clear()
-			sanitize()
+			reset()
 		}
 
 	private val open = mutableListOf(root)
@@ -34,6 +32,13 @@ class Navigator(root: Node.Category) {
 			selected += 0
 		}
 		return null
+	}
+
+	/** Closes every opened category and selects the first row. */
+	fun reset() {
+		open.clear()
+		selected.clear()
+		sanitize()
 	}
 
 	fun left() {

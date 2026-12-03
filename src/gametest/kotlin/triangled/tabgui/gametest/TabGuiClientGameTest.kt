@@ -124,6 +124,24 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				}
 			}
 
+			// After the idle time the TabGUI hides until a key is pressed, and closes its columns
+			context.runOnClient<RuntimeException> {
+				for (id in listOf("hideAfter", "resetAfter")) TabGuiConfig.tree.getProp(id)!!.setAs(0.5f)
+			}
+			tap(context, InputConstants.KEY_RIGHT)
+			context.waitTick()
+			check(path(context).size == 2 && shown(context)) { "a key press opens and shows the TabGUI, got ${path(context)}" }
+			context.waitTicks(20)
+			check(path(context) == listOf("Keys" to 0)) { "idle resets to the first row, got ${path(context)}" }
+			check(!shown(context)) { "idle hides the TabGUI" }
+			context.takeScreenshot("tabgui-3f-idle-hidden")
+			tap(context, InputConstants.KEY_DOWN)
+			check(shown(context)) { "a key press shows the TabGUI again" }
+			tap(context, InputConstants.KEY_UP) // back to Keys for the steps below
+			context.runOnClient<RuntimeException> {
+				for (id in listOf("hideAfter", "resetAfter")) TabGuiConfig.tree.getProp(id)!!.setAs(0f) // off
+			}
+
 			// Style options live in the HUD's own settings and redraw it when changed
 			context.runOnClient<RuntimeException> {
 				val props = listOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "highlightRadius").map { TabGUIClient.hud.tree.getProp(it) }
