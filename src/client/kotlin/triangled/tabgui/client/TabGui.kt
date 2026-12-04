@@ -43,6 +43,10 @@ object TabGui {
 	private var lastInput = System.nanoTime()
 	private var resetSinceInput = false
 
+	/** The mod configs, and their [ModConfigs.revision], the tree was last built with. */
+	private var configIds = emptyList<String>()
+	private var configRevision = -1
+
 	/** True while TabGUI presses keys itself, so its own navigation keybinds ignore them. */
 	var simulating = false
 		private set
@@ -60,6 +64,11 @@ object TabGui {
 		})
 		EventManager.register(TickEvent.End::class.java, Runnable {
 			heldMessage?.let { if (--ticksToRepeat <= 0) send(it) }
+			// Mods keep registering configs after the tree is first built; rebuild only when the list really changed
+			if (ModConfigs.revision != configRevision) {
+				configRevision = ModConfigs.revision
+				if (ModConfigs.ids() != configIds) changed()
+			}
 			if (!resetSinceInput && TabGuiConfig.resetAfter?.let { idleSeconds >= it } == true) {
 				resetSinceInput = true
 				navigator.reset()
@@ -144,6 +153,7 @@ object TabGui {
 				heldMessage = node
 				send(node)
 			}
+			is Node.Config -> ModConfigs.open(node.id)
 			is Node.Category -> Unit
 		}
 	}
@@ -230,7 +240,10 @@ object TabGui {
 		}
 	}
 
-	private fun buildTree() = Node.Category(nodes(TabGuiConfig.rootEntries, emptySet()))
+	private fun buildTree(): Node.Category {
+		configIds = ModConfigs.ids()
+		return Node.Category(nodes(TabGuiConfig.rootEntries, emptySet()))
+	}
 
 	/** Turns [entries] into nodes, skipping empty entries, switched-off and deleted categories, and any category already in [path]. */
 	private fun nodes(entries: List<Entry>, path: Set<String>): MutableList<Node> = entries.mapNotNullTo(mutableListOf()) { entry ->
@@ -239,6 +252,8 @@ object TabGui {
 			is Entry.Key -> Node.Keybind(entry.mapping, name)
 			is Entry.Chord -> if (entry.keys.isEmpty() && entry.mouse.isEmpty()) null else Node.Chord(entry.keys, entry.mouse, entry.mods, name)
 			is Entry.Message -> if (entry.text.isBlank()) null else Node.Message(entry.text, name)
+			// A removed mod, or one whose config is gone, is left out like a deleted category
+			is Entry.Config -> if (ModConfigs.title(entry.id) == null) null else Node.Config(entry.id, name)
 			is Entry.Category -> TabGuiConfig.slot(entry.id)?.takeIf { it.used && it.shown && entry.id !in path }?.let { slot ->
 				Node.Category(nodes(slot.entries, path + entry.id), name ?: slot.name.ifBlank { null })
 			}
@@ -251,6 +266,7 @@ fun Node.displayName(): String = when (this) {
 	is Node.Keybind -> name ?: keyLabel(mapping)
 	is Node.Message -> name ?: text
 	is Node.Chord -> name ?: chordLabel(keys, mouse, mods)
+	is Node.Config -> name ?: ModConfigs.title(id) ?: id
 }
 
 fun keyLabel(mapping: String): String = KeyMapping.get(mapping)?.let { I18n.get(it.name) } ?: mapping

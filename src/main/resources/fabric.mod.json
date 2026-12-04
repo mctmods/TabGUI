@@ -3,7 +3,7 @@
 	"id": "tabgui",
 	"version": "${version}",
 	"name": "TabGUI",
-	"description": "A customizable arrow-key TabGUI. Build your own categories of keybinds, chat messages and commands.",
+	"description": "A customizable TabGUI for organizing keybinds, key presses, commands, and mod configs into your own categories.",
 	"authors": [
 		"Triangled"
 	],

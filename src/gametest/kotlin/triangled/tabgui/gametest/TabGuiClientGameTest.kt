@@ -10,6 +10,7 @@ import net.minecraft.client.gui.screens.ChatScreen
 import net.minecraft.client.input.KeyEvent
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.compose.render.PolyColor
+import org.polyfrost.oneconfig.api.config.v1.Config
 import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
@@ -17,7 +18,11 @@ import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
 import org.polyfrost.oneconfig.api.ui.v1.OneConfigUI
 import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigDestination
 import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigPages
+import org.polyfrost.oneconfig.internal.ui.api.ConfigData
+import org.polyfrost.oneconfig.internal.ui.api.ConfigRegistry
+import org.polyfrost.oneconfig.internal.ui.api.ConfigSource
 import triangled.tabgui.client.Entry
+import triangled.tabgui.client.ModConfigs
 import triangled.tabgui.client.TabGuiConfig
 import triangled.tabgui.client.TabGUIClient
 import triangled.tabgui.client.TabGui
@@ -224,6 +229,36 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			}
 			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
 
+			// A config entry opens a mod's settings, named after the mod; one whose mod has no config is left out
+			val configIds = context.computeOnClient<List<String>, RuntimeException> { ModConfigs.ids() }
+			println("TabGUI config entries can open: $configIds")
+			check("tabgui" in configIds) { "TabGUI's own OneConfig page is listed, got $configIds" }
+			context.runOnClient<RuntimeException> { setEntries("category0", Entry.Config("tabgui").encode(), Entry.Config("no-such-mod").encode()) }
+			check(children(context, 0) == listOf("TabGUI")) { "a config entry is named after its mod and a missing one is left out, got ${children(context, 0)}" }
+			// OneConfig keeps registering configs after startup (compat layers, Mod Menu); a late one still shows up
+			context.runOnClient<RuntimeException> {
+				ConfigRegistry.register(object : ConfigData {
+					override val id = "no-such-mod"
+					override val title: Any = "Late Mod"
+					override val icon: String? = null
+					override val source = ConfigSource.Compat
+					override val category = Config.Category.OTHER
+				})
+			}
+			context.waitTick()
+			check(children(context, 0) == listOf("TabGUI", "Late Mod")) { "a config registered after the tree was built shows up, got ${children(context, 0)}" }
+			context.runOnClient<RuntimeException> { ConfigRegistry.unregister("no-such-mod") }
+			context.waitTick()
+			check(children(context, 0) == listOf("TabGUI")) { "an unregistered config is left out again, got ${children(context, 0)}" }
+			tap(context, InputConstants.KEY_RIGHT)
+			tap(context, InputConstants.KEY_RIGHT)
+			context.waitTicks(20)
+			context.takeScreenshot("tabgui-3h-config-opened")
+			check(context.computeOnClient<Boolean, RuntimeException> { OneConfigUI.isOneConfigScreen(it.gui.screen()) }) { "the config entry opened TabGUI's OneConfig page" }
+			context.setScreen { null }
+			tap(context, InputConstants.KEY_LEFT)
+			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
+
 			// Style options live in the HUD's own settings and redraw it when changed
 			context.runOnClient<RuntimeException> {
 				val props = listOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "highlightRadius").map { TabGUIClient.hud.tree.getProp(it) }
@@ -246,6 +281,8 @@ class TabGuiClientGameTest : FabricClientGameTest {
 
 			// Categories are edited on OneConfig's own page; its buttons are pressed through their actions,
 			// since mouse clicks injected by the gametest do not reach OneConfig screens
+			// A config entry in the list, to check how its row looks
+			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS, Entry.Config("tabgui").encode()) }
 			context.runOnClient<RuntimeException> { OneConfigUI.open(OneConfigDestination.ModConfig(OneConfigPages.modConfig("tabgui"))) }
 			context.waitTicks(20)
 			context.takeScreenshot("tabgui-4-config-page")

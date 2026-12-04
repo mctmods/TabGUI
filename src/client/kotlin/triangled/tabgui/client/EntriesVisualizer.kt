@@ -29,7 +29,7 @@ import org.polyfrost.oneconfig.api.ui.v1.components.TextField
 import java.util.function.Predicate
 
 /**
- * An ordered list mixing keybinds, key presses, messages and categories, drawn on OneConfig's own page.
+ * An ordered list mixing keybinds, key presses, messages, mod configs and categories, drawn on OneConfig's own page.
  * Each entry is stored as [Entry.encode] gives it.
  */
 class EntriesVisualizer : Visualizer {
@@ -54,6 +54,8 @@ class EntriesVisualizer : Visualizer {
 		val owner = prop.getMetadata<String>(TabGuiConfig.OWNER)
 		val categories = TabGuiConfig.categories.filter { it.id != owner }.associate { it.id to it.name.ifBlank { "Category" } }
 		val categoryLabel = { id: String -> categories[id] ?: "Deleted category" }
+		val configs = remember { ModConfigs.ids() }
+		val configLabel = { id: String -> ModConfigs.title(id) ?: "Missing mod" }
 		val mappings = remember { Minecraft.getInstance().options.keyMappings.map(KeyMapping::getName).sortedBy(::keyLabel) }
 		Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
 			entries.forEachIndexed { index, raw ->
@@ -64,6 +66,7 @@ class EntriesVisualizer : Visualizer {
 						is Entry.Key -> Select(entry.mapping, mappings, { replace(entry.copy(mapping = it).encode()) }, Modifier.weight(2f), label = ::keyLabel)
 						is Entry.Message -> TextField(entry.text, { replace(entry.copy(text = it).encode()) }, Modifier.weight(2f), placeholder = "Chat message or /command")
 						is Entry.Category -> Select(entry.id, categories.keys.toList(), { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = categoryLabel)
+						is Entry.Config -> Select(entry.id, (configs + entry.id).distinct(), { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = configLabel)
 						// OneConfig's own recorder: click it, then press the keys (Escape clears)
 						is Entry.Chord -> KeybindField(
 							chordKeybind(entry.keys, entry.mouse, entry.mods),
@@ -76,6 +79,7 @@ class EntriesVisualizer : Visualizer {
 						is Entry.Key -> keyLabel(entry.mapping)
 						is Entry.Message -> entry.text.ifBlank { "Name" }
 						is Entry.Category -> categoryLabel(entry.id)
+						is Entry.Config -> configLabel(entry.id)
 						is Entry.Chord -> chordLabel(entry.keys, entry.mouse, entry.mods)
 					}
 					TextField(entry.name, { replace(entry.named(it).encode()) }, Modifier.weight(1f), placeholder = default)
@@ -91,6 +95,10 @@ class EntriesVisualizer : Visualizer {
 				TextButton(
 					"+ Category", { set(entries + Entry.Category(categories.keys.first()).encode()) }, Modifier.weight(1f),
 					size = ControlSize.Compact, enabled = categories.isNotEmpty(), fillWidth = true,
+				)
+				TextButton(
+					"+ Config", { set(entries + Entry.Config(configs.first()).encode()) }, Modifier.weight(1f),
+					size = ControlSize.Compact, enabled = configs.isNotEmpty(), fillWidth = true,
 				)
 			}
 		}

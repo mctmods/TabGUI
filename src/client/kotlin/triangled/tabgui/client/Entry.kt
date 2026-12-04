@@ -25,6 +25,11 @@ sealed class Entry {
 		override fun named(name: String) = copy(name = name)
 	}
 
+	/** Opens a mod's settings; [id] is its config's id, as [ModConfigs] lists it. */
+	data class Config(val id: String, override val name: String = "") : Entry() {
+		override fun named(name: String) = copy(name = name)
+	}
+
 	/** A category by the id of its option group, such as "category3". */
 	data class Category(val id: String, override val name: String = "") : Entry() {
 		override fun named(name: String) = copy(name = name)
@@ -35,6 +40,7 @@ sealed class Entry {
 			is Key -> "key" to mapping
 			is Message -> "message" to text
 			is Category -> "category" to id
+			is Config -> "config" to id
 			is Chord -> "chord" to null
 		}
 		json.addProperty("type", type)
@@ -62,6 +68,7 @@ sealed class Entry {
 			return when (json["type"]?.asString) {
 				"key" -> Key(value, name)
 				"category" -> Category(value, name)
+				"config" -> Config(value, name)
 				"chord" -> Chord(ints(json["keys"]), ints(json["mouse"]), json["mods"]?.asInt ?: 0, name)
 				else -> Message(value, name)
 			}

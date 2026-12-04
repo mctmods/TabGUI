@@ -16,4 +16,7 @@ sealed class Node {
 
 	/** Sends [text] to chat, or runs it as a command when it starts with "/". */
 	class Message(val text: String, val name: String? = null) : Node()
+
+	/** Opens the settings of the mod whose config is listed as [id]. */
+	class Config(val id: String, val name: String? = null) : Node()
 }
