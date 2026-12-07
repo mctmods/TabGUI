@@ -1,37 +1,30 @@
 package triangled.tabgui.client
 
 import androidx.compose.runtime.Composable
-import net.minecraft.client.Minecraft
 import org.polyfrost.compose.composables.NodeBox
+import org.polyfrost.compose.composables.NodeCanvas
 import org.polyfrost.compose.composables.NodeColumn
-import org.polyfrost.compose.composables.NodeMcText
 import org.polyfrost.compose.composables.NodeRow
-import org.polyfrost.compose.composables.NodeText
 import org.polyfrost.compose.composables.PolyModifier
 import org.polyfrost.compose.composables.align
 import org.polyfrost.compose.composables.background
 import org.polyfrost.compose.composables.clip
-import org.polyfrost.compose.composables.margin
 import org.polyfrost.compose.composables.padding
+import org.polyfrost.compose.composables.size
 import org.polyfrost.compose.composables.width
 import org.polyfrost.compose.layout.PolyAlign
 import org.polyfrost.compose.layout.PolyInsets
 import org.polyfrost.compose.render.PolyColor
-import org.polyfrost.compose.render.PolyFont
 import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.config.v1.Tree
 import org.polyfrost.oneconfig.api.config.v1.annotations.Color
 import org.polyfrost.oneconfig.api.config.v1.annotations.Slider
-import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.Hud
 import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
 import triangled.tabgui.model.Entry
 import java.util.function.Predicate
 
-/**
- * Classic TabGUI: one column per opened category, the active row highlighted.
- * Text uses OneConfig's HUD text style (font, size, case, color, shadow); only the selection colors are our own.
- */
+/** Text uses OneConfig's HUD text style; only the selection colors are our own. */
 class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	@field:Color(title = "Selected background", category = "General", subcategory = "Selection")
 	var highlightColor: PolyColor = PolyColor(0xCC5555FF.toInt())
@@ -85,15 +78,15 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 		val columnAlign = anchor.toAlign() ?: PolyAlign.TopLeft // never Auto, since effective
 		// Passed down whole, since Compose skips a Row whose arguments are unchanged and would miss a plain field's change
 		val padding = PolyInsets(rowPaddingLeft, rowPaddingTop, rowPaddingRight, rowPaddingBottom)
-		val style = RowStyle(textStyle(), highlightColor, selectedLabelColor, arrowGap, highlightRadius, padding, rightToLeft)
+		val style = RowStyle(HudTextStyle(this), highlightColor, selectedLabelColor, arrowGap, highlightRadius, padding, rightToLeft)
 		val columns = TabGui.navigator.columns
 		NodeRow(gap = columnGap) {
 			for ((category, selected) in if (rightToLeft) columns.asReversed() else columns) {
 				// Only the root can be an open empty category, since the navigator never enters one
 				val names = category.children.map { it.entry.label() }.ifEmpty { listOf(EMPTY_HINT) }
 				// Every row gets the width of the longest name, plus the arrow gap and marker if any row has one
-				val arrowSpace = if (category.children.any { it.entry is Entry.Category }) style.arrowGap + measure(style.arrow, style.text) else 0f
-				val contentWidth = names.maxOf { measure(it, style.text) } + arrowSpace
+				val arrowSpace = if (category.children.any { it.entry is Entry.Category }) style.arrowGap + style.text.width(style.arrow) else 0f
+				val contentWidth = names.maxOf { style.text.width(it) } + arrowSpace
 				// OneConfig's padding settings go around each column; clipping keeps the highlight inside rounded corners
 				NodeColumn(modifier = hudBackground().clip(bgRadius).align(columnAlign).padding(PolyInsets(padLeft, padTop, padRight, padBottom))) {
 					if (category.children.isEmpty()) Row(EMPTY_HINT, contentWidth, false, false, style)
@@ -118,72 +111,12 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 
 	/** Draws [text] the way OneConfig's own text HUDs do; a null [color] means OneConfig's text color. */
 	@Composable
-	private fun StyledText(text: String, color: PolyColor?, style: TextStyle) {
-		val shown = style.applyCase(text)
-		if (style.poppinsFont != null) {
-			// shortcut: OneConfig's Poppins node is private, so underline and the outline ("full") shadow are not drawn;
-			// switch to its node if OneConfig makes it public
-			val size = POPPINS_SIZE * style.scale
-			NodeBox {
-				// Our own shadow copy: NodeText's built-in shadow is drawn far below the text
-				style.shadow?.let { NodeText(shown, it, size, font = style.poppinsFont, modifier = PolyModifier.margin(style.shadowX, style.shadowY, 0f, 0f)) }
-				NodeText(shown, color ?: style.color, size, font = style.poppinsFont)
-			}
-		} else {
-			NodeMcText(
-				text = style.mcFormat + shown,
-				outlineColor = style.shadow.takeIf { style.fullShadow },
-				color = color ?: style.color,
-				shadow = style.shadow != null && !style.fullShadow,
-				scale = style.scale,
-			)
-		}
-	}
-
-	/** Width of [text] as [StyledText] draws it. */
-	private fun measure(text: String, style: TextStyle): Float {
-		val shown = style.applyCase(text)
-		return if (style.poppinsFont != null) PolyFont(style.poppinsFont, POPPINS_SIZE * style.scale).measureTextWidth(shown)
-		else Minecraft.getInstance().font.width(style.mcFormat + shown) * style.scale
-	}
-
-	/** OneConfig's HUD text settings, read the same way its TextHud reads them. */
-	private fun textStyle() = TextStyle(
-		poppinsFont = if (font == Font.Poppins) getPoppinsFontName() else null,
-		mcFormat = buildString {
-			if (textBold) append("§l")
-			if (textItalic) append("§o")
-			if (textUnderline) append("§n")
-		},
-		case = caseType,
-		scale = textScale,
-		color = PolyColor(textColor, textChroma, textChromaSpeed),
-		shadow = if (showShadow) PolyColor(shadowColor, shadowChroma, shadowChromaSpeed) else null,
-		fullShadow = fullShadow,
-		shadowX = shadowOffsetX,
-		shadowY = shadowOffsetY,
-	)
-
-	private data class TextStyle(
-		val poppinsFont: String?,
-		val mcFormat: String,
-		val case: Int,
-		val scale: Float,
-		val color: PolyColor,
-		val shadow: PolyColor?,
-		val fullShadow: Boolean,
-		val shadowX: Float,
-		val shadowY: Float,
-	) {
-		fun applyCase(text: String) = when (case) {
-			1 -> text.uppercase()
-			2 -> text.lowercase()
-			else -> text
-		}
+	private fun StyledText(text: String, color: PolyColor?, style: HudTextStyle) {
+		NodeCanvas(PolyModifier.size(style.width(text), style.height())) { x, y, _, _ -> style.draw(this, text, x, y, color ?: style.textColor) }
 	}
 
 	private data class RowStyle(
-		val text: TextStyle,
+		val text: HudTextStyle,
 		val highlight: PolyColor,
 		val selectedLabel: PolyColor,
 		val arrowGap: Float,
@@ -195,7 +128,6 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	}
 
 	private companion object {
-		const val POPPINS_SIZE = 8f // OneConfig's TextHud size for Poppins at scale 1
 		const val EMPTY_HINT = "No tabs (Right Shift > TabGUI)"
 	}
 }

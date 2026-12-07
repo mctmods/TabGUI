@@ -22,7 +22,6 @@ import triangled.tabgui.model.Navigator
 import triangled.tabgui.model.Node
 import java.util.function.Consumer
 
-/** Live TabGUI state shared by the HUD and the navigation keybinds. */
 object TabGui {
 	val navigator by lazy { Navigator(buildTree()) }
 
@@ -102,7 +101,6 @@ object TabGui {
 	/** Opens the selected category, or activates the selected entry until the activation key is let go. */
 	fun right() = navigate { nav -> nav.right()?.let(::activate) }
 
-	/** Redraws the HUD without changing any state, e.g. after a style option changed. */
 	fun redraw() {
 		version++
 	}
@@ -228,7 +226,6 @@ object TabGui {
 		)
 	}
 
-	/** The OneConfig keybind behind the Controls entry named [name]. */
 	// shortcut: OneConfig's only exact lookup from a Controls entry to its keybind is in its internal package;
 	// switch if it exposes one publicly
 	private fun oneConfigKeybind(name: String): OneConfigKeybind? {
@@ -271,14 +268,13 @@ object TabGui {
 		return Node(Entry.Category(""), nodes(TabGuiConfig.rootEntries, emptySet()))
 	}
 
-	/** Turns [entries] into nodes, skipping empty entries, missing mods, switched-off and deleted categories, and any category already in [path]. */
 	private fun nodes(entries: List<Entry>, path: Set<String>): List<Node> = entries.mapNotNull { entry ->
 		when (entry) {
 			is Entry.Key -> Node(entry)
 			is Entry.Chord -> if (entry.keys.isEmpty() && entry.mouse.isEmpty()) null else Node(entry)
 			is Entry.Message -> if (entry.text.isBlank()) null else Node(entry)
 			is Entry.Config -> if (ModConfigs.title(entry.id) == null) null else Node(entry)
-			is Entry.Category -> TabGuiConfig.slot(entry.id)?.takeIf { it.used && it.shown && entry.id !in path }?.let { slot ->
+			is Entry.Category -> TabGuiConfig.category(entry.id)?.takeIf { it.shown && entry.id !in path }?.let { slot ->
 				Node(entry, nodes(slot.entries, path + entry.id))
 			}
 		}

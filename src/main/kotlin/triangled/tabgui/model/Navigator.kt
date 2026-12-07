@@ -5,7 +5,6 @@ package triangled.tabgui.model
  * [open] is the chain of opened categories (root first); [selected] holds the selected child index for each of them.
  */
 class Navigator(root: Node) {
-	/** Setting it starts navigation over on the new tree. */
 	var root: Node = root
 		set(value) {
 			field = value
@@ -15,7 +14,6 @@ class Navigator(root: Node) {
 	private val open = mutableListOf(root)
 	private val selected = mutableListOf(0)
 
-	/** Opened categories, outermost first, paired with their selected child index. */
 	val columns: List<Pair<Node, Int>> get() = open.zip(selected)
 
 	private val current get() = open.last()

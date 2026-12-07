@@ -12,7 +12,8 @@ import net.minecraft.world.level.Level
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.compose.render.PolyColor
 import org.polyfrost.oneconfig.api.config.v1.Config
-import org.polyfrost.oneconfig.api.config.v1.Property
+import org.polyfrost.oneconfig.api.config.v1.ConfigManager
+import org.polyfrost.oneconfig.api.config.v1.TreeList
 import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
 import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
@@ -23,12 +24,16 @@ import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigPages
 import org.polyfrost.oneconfig.internal.ui.api.ConfigData
 import org.polyfrost.oneconfig.internal.ui.api.ConfigRegistry
 import org.polyfrost.oneconfig.internal.ui.api.ConfigSource
+import org.polyfrost.oneconfig.internal.ui.navigation.graph.ModConfigRoute
 import triangled.tabgui.client.ModConfigs
 import triangled.tabgui.client.TabGuiConfig
 import triangled.tabgui.client.TabGUIClient
 import triangled.tabgui.client.TabGui
 import triangled.tabgui.client.label
 import triangled.tabgui.model.Entry
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /** Drives the TabGUI with real arrow-key input in a fresh singleplayer world and saves screenshots for review. */
 class TabGuiClientGameTest : FabricClientGameTest {
@@ -80,7 +85,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			tap(context, InputConstants.KEY_UP)
 
 			// Holding the activation key on a message sends it on press and on key repeats, at most once per repeat delay
-			context.runOnClient<RuntimeException> { setEntries("category1", Entry.Message("/experience add @s 1 levels").encode()) }
+			context.runOnClient<RuntimeException> { setEntries(1, Entry.Message("/experience add @s 1 levels").encode()) }
 			tap(context, InputConstants.KEY_DOWN)
 			tap(context, InputConstants.KEY_RIGHT)
 			check(path(context) == listOf("Chat" to 1, "/experience add @s 1 levels" to 0)) { "on the message entry, got ${path(context)}" }
@@ -102,7 +107,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			check(throttled == 2) { "with a 0.5s delay, only the repeat 10 ticks later sends again: sent $throttled times" }
 			val unthrottled = sendsWhileHeld(0f, 0, 0, 0)
 			check(unthrottled == 4) { "with no delay, every key repeat sends: sent $unthrottled times" }
-			context.runOnClient<RuntimeException> { setEntries("category1", Entry.Message("/help").encode()) }
+			context.runOnClient<RuntimeException> { setEntries(1, Entry.Message("/help").encode()) }
 
 			tap(context, InputConstants.KEY_LEFT)
 
@@ -126,7 +131,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// Row paddings apply, and a bottom-right growth anchor mirrors the TabGUI: columns open right to left with
 			// "<" markers, lined up at the bottom (Keys gets a third row so the columns differ in height)
 			context.runOnClient<RuntimeException> {
-				setEntries("category0", Entry.Key("key.togglePerspective").encode(), Entry.Key("key.sneak").encode(), Entry.Key("key.jump").encode())
+				setEntries(0, Entry.Key("key.togglePerspective").encode(), Entry.Key("key.sneak").encode(), Entry.Key("key.jump").encode())
 				TabGUIClient.hud.apply {
 					for ((id, value) in listOf("Left" to 10f, "Top" to 4f, "Right" to 2f, "Bottom" to 6f)) tree.getProp("rowPadding$id")!!.setAs(value)
 					setGrowthAnchorKeepingPosition(HudAnchor.BottomRight)
@@ -139,7 +144,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.takeScreenshot("tabgui-3e-bottom-right-anchor")
 			tap(context, InputConstants.KEY_LEFT)
 			context.runOnClient<RuntimeException> {
-				setEntries("category0", *DEFAULT_KEYS)
+				setEntries(0, *DEFAULT_KEYS)
 				TabGUIClient.hud.apply {
 					for (id in listOf("Left", "Top", "Right", "Bottom")) tree.getProp("rowPadding$id")!!.setAs(2f)
 					setGrowthAnchorKeepingPosition(HudAnchor.Auto)
@@ -173,7 +178,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// A key press entry presses real keys: F3 + H toggles advanced tooltips without opening the F3 screen
 			context.runOnClient<RuntimeException> {
 				setEntries(
-					"category0", *DEFAULT_KEYS,
+					0, *DEFAULT_KEYS,
 					Entry.Chord(listOf(InputConstants.KEY_F3, InputConstants.KEY_H)).encode(), Entry.Chord(listOf(InputConstants.KEY_F5)).encode(),
 				)
 			}
@@ -193,13 +198,13 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			tap(context, InputConstants.KEY_DOWN)
 			val chordSteps = perspectiveSteps(context) { holdWithRepeat(context, InputConstants.KEY_RIGHT) }
 			check(chordSteps == 2) { "a key repeat repeats a key press entry like holding F5 does, stepped $chordSteps" }
-			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
+			context.runOnClient<RuntimeException> { setEntries(0, *DEFAULT_KEYS) }
 			context.waitTick()
 			check(path(context) == listOf("Keys" to 0)) { "editing the entries starts over at the root, got ${path(context)}" }
 
 			// A OneConfig keybind (listed in Controls through OneConfig's mirror) fires its own action, like
 			// other mods' OneConfig toggles; here TabGUI's own "Down" keybind moves the selection
-			context.runOnClient<RuntimeException> { setEntries("category0", Entry.Key("TabGUI Down").encode(), *DEFAULT_KEYS) }
+			context.runOnClient<RuntimeException> { setEntries(0, Entry.Key("TabGUI Down").encode(), *DEFAULT_KEYS) }
 			tap(context, InputConstants.KEY_RIGHT)
 			tap(context, InputConstants.KEY_RIGHT)
 			context.waitTicks(2)
@@ -214,14 +219,14 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				return screen
 			}
 			val vanillaScreen = screenAfter(InputConstants.KEY_E)
-			context.runOnClient<RuntimeException> { setEntries("category0", Entry.Key("key.inventory").encode()) }
+			context.runOnClient<RuntimeException> { setEntries(0, Entry.Key("key.inventory").encode()) }
 			tap(context, InputConstants.KEY_RIGHT)
 			val tabGuiScreen = screenAfter(InputConstants.KEY_RIGHT)
 			check(tabGuiScreen == vanillaScreen) { "a keybind entry acts like its real key: vanilla E left $vanillaScreen, TabGUI $tabGuiScreen" }
 
 			// Holding the activation key on a key press entry holds its keys down, like a keybind entry
 			context.runOnClient<RuntimeException> {
-				setEntries("category0", Entry.Chord(listOf(InputConstants.KEY_LSHIFT)).encode(), Entry.Chord(listOf(InputConstants.KEY_W)).encode())
+				setEntries(0, Entry.Chord(listOf(InputConstants.KEY_LSHIFT)).encode(), Entry.Chord(listOf(InputConstants.KEY_W)).encode())
 			}
 			tap(context, InputConstants.KEY_RIGHT)
 			for ((index, label) in listOf(0 to "Shift", 1 to "W")) {
@@ -239,13 +244,13 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				if (index == 1) check(moved) { "holding W walks the player" }
 				tap(context, InputConstants.KEY_DOWN)
 			}
-			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
+			context.runOnClient<RuntimeException> { setEntries(0, *DEFAULT_KEYS) }
 
 			// A config entry opens a mod's settings, named after the mod; one whose mod has no config is left out
 			val configIds = context.computeOnClient<List<String>, RuntimeException> { ModConfigs.ids() }
 			println("TabGUI config entries can open: $configIds")
-			check("tabgui" in configIds) { "TabGUI's own OneConfig page is listed, got $configIds" }
-			context.runOnClient<RuntimeException> { setEntries("category0", Entry.Config("tabgui").encode(), Entry.Config("no-such-mod").encode()) }
+			check("tabgui.json" in configIds) { "TabGUI's own OneConfig page is listed, got $configIds" }
+			context.runOnClient<RuntimeException> { setEntries(0, Entry.Config("tabgui.json").encode(), Entry.Config("no-such-mod").encode()) }
 			check(children(context, 0) == listOf("TabGUI")) { "a config entry is named after its mod and a missing one is left out, got ${children(context, 0)}" }
 			// OneConfig keeps registering configs after startup (compat layers, Mod Menu); a late one still shows up
 			context.runOnClient<RuntimeException> {
@@ -269,7 +274,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			check(context.computeOnClient<Boolean, RuntimeException> { OneConfigUI.isOneConfigScreen(it.gui.screen()) }) { "the config entry opened TabGUI's OneConfig page" }
 			context.setScreen { null }
 			tap(context, InputConstants.KEY_LEFT)
-			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS) }
+			context.runOnClient<RuntimeException> { setEntries(0, *DEFAULT_KEYS) }
 
 			// Style options live in the HUD's own settings and redraw it when changed
 			context.runOnClient<RuntimeException> {
@@ -289,60 +294,81 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			tap(context, InputConstants.KEY_RIGHT)
 			context.waitTicks(2)
 			context.takeScreenshot("tabgui-3c-poppins-shadow")
+			// A custom font family wins over Poppins, as in OneConfig's TextHud. OneConfig only loads fonts installed
+			// in its own fonts folder, loading in the background, so install Windows' Arial there first
+			context.runOnClient<RuntimeException> {
+				val fonts = ConfigManager.core().folder.resolve("OneConfig/fonts")
+				Files.createDirectories(fonts)
+				Files.copy(Path.of("C:/Windows/Fonts/arial.ttf"), fonts.resolve("arial.ttf"), StandardCopyOption.REPLACE_EXISTING)
+				TabGUIClient.hud.fontFamily = "Arial"
+			}
+			context.waitTicks(40)
+			context.takeScreenshot("tabgui-3i-custom-font")
+			context.runOnClient<RuntimeException> { TabGUIClient.hud.fontFamily = "" }
 			tap(context, InputConstants.KEY_LEFT)
 
 			// Categories are edited on OneConfig's own page; its buttons are pressed through their actions,
 			// since mouse clicks injected by the gametest do not reach OneConfig screens
 			// A config entry in the list, to check how its row looks
-			context.runOnClient<RuntimeException> { setEntries("category0", *DEFAULT_KEYS, Entry.Config("tabgui").encode()) }
-			context.runOnClient<RuntimeException> { OneConfigUI.open(OneConfigDestination.ModConfig(OneConfigPages.modConfig("tabgui"))) }
+			context.runOnClient<RuntimeException> { setEntries(0, *DEFAULT_KEYS, Entry.Config("tabgui.json").encode()) }
+			context.runOnClient<RuntimeException> { OneConfigUI.open(OneConfigDestination.ModConfig(OneConfigPages.modConfig("tabgui.json"))) }
 			context.waitTicks(20)
 			context.takeScreenshot("tabgui-4-config-page")
 			tap(context, InputConstants.KEY_DOWN)
 			context.waitTick()
 			check(path(context) == listOf("Keys" to 0)) { "arrows do nothing while a screen is open" }
 
-			context.runOnClient<RuntimeException> { press(TabGuiConfig.tree.getProp("add")!!) }
+			context.runOnClient<RuntimeException> { categoryList().add() }
 			context.waitTicks(10)
 			context.runOnClient<RuntimeException> {
-				val added = TabGuiConfig.slot(2)!!
-				check(added.used && added.name.isEmpty() && added.entries.isEmpty()) { "Add category shows the next empty category" }
-				TabGuiConfig.tree.getProp("category2", "name")!!.setAs("Moves")
+				val added = TabGuiConfig.categories[2]
+				check(added.name.isEmpty() && added.entries.isEmpty()) { "Add category adds an empty category" }
+				added.tree.getProp("name")!!.setAs("Moves")
 				// Mixed order, plus Chat nested inside; Chat in turn lists Moves, a loop the TabGUI must cut off
-				setEntries("category2", Entry.Message("hi").encode(), Entry.Key("key.jump", "Hop").encode(), Entry.Category("category1").encode())
-				setEntries("category1", Entry.Message("/help").encode(), Entry.Category("category2").encode())
+				setEntries(2, Entry.Message("hi").encode(), Entry.Key("key.jump", "Hop").encode(), ref(1))
+				setEntries(1, Entry.Message("/help").encode(), ref(2))
+				root().setAs(arrayOf(ref(0), ref(1), ref(2)))
 			}
-			context.waitTicks(10)
-			context.takeScreenshot("tabgui-5-category-added")
-			check(rootNames(context) == listOf("Keys", "Chat", "Moves")) { "Add category puts it at the end of the top level, got ${rootNames(context)}" }
+			context.runOnClient<RuntimeException> { OneConfigUI.open(ModConfigRoute("tabgui.json", submenu = "categories[2]")) }
+			context.waitTicks(20)
+			context.takeScreenshot("tabgui-5-category-page")
+			check(rootNames(context) == listOf("Keys", "Chat", "Moves")) { "a new category shows once it is in the top level, got ${rootNames(context)}" }
 			check(children(context, 2) == listOf("hi", "Hop", "Chat")) { "entries keep their order and categories nest, got ${children(context, 2)}" }
 			val nestedChat = context.computeOnClient<List<String>, RuntimeException> {
 				TabGui.navigator.root.children[2].children[2].children.map { it.entry.label() }
 			}
 			check(nestedChat == listOf("/help")) { "a category is not listed inside itself, got $nestedChat" }
 
-			// The top level orders everything, and needs no categories at all
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Category("category2").encode(), Entry.Message("/help").encode(), Entry.Category("category0").encode())) }
-			check(rootNames(context) == listOf("Moves", "/help", "Keys")) { "the top level sets the order, got ${rootNames(context)}" }
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Key("key.jump").encode())) }
-			check(rootNames(context) == listOf("Jump")) { "the top level works without categories, got ${rootNames(context)}" }
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Category("category0").encode(), Entry.Category("category1").encode(), Entry.Category("category2").encode())) }
+			// Categories survive a save and load: wiped, then read back from the file as OneConfig does on startup
+			context.runOnClient<RuntimeException> {
+				ConfigManager.active().save(TabGuiConfig.tree)
+				categoryList().replace(emptyList())
+				TabGuiConfig.tree.overwrite(ConfigManager.active().load("tabgui.json")!!, true)
+			}
+			check(rootNames(context) == listOf("Keys", "Chat", "Moves")) { "categories load back from the file, got ${rootNames(context)}" }
+			check(children(context, 2) == listOf("hi", "Hop", "Chat")) { "category entries load back from the file, got ${children(context, 2)}" }
 
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp("category0", "enabled")!!.setAs(false) }
+			// The top level orders everything, and needs no categories at all
+			context.runOnClient<RuntimeException> { root().setAs(arrayOf(ref(2), Entry.Message("/help").encode(), ref(0))) }
+			check(rootNames(context) == listOf("Moves", "/help", "Keys")) { "the top level sets the order, got ${rootNames(context)}" }
+			context.runOnClient<RuntimeException> { root().setAs(arrayOf(Entry.Key("key.jump").encode())) }
+			check(rootNames(context) == listOf("Jump")) { "the top level works without categories, got ${rootNames(context)}" }
+			context.runOnClient<RuntimeException> { root().setAs(arrayOf(ref(0), ref(1), ref(2))) }
+
+			context.runOnClient<RuntimeException> { TabGuiConfig.categories[0].tree.getProp("enabled")!!.setAs(false) }
 			check(rootNames(context) == listOf("Chat", "Moves")) { "a switched-off category leaves the HUD, got ${rootNames(context)}" }
 
-			context.runOnClient<RuntimeException> { press(TabGuiConfig.tree.getProp("category2", "delete")!!) }
+			val moves = context.computeOnClient<String, RuntimeException> { ref(2) }
+			context.runOnClient<RuntimeException> { categoryList().remove(2) }
 			context.waitTicks(10)
 			check(rootNames(context) == listOf("Chat")) { "Delete removes the category, got ${rootNames(context)}" }
 			check(children(context, 0) == listOf("/help")) { "Delete also takes the category out of other categories, got ${children(context, 0)}" }
 			val topLevel = context.computeOnClient<List<Entry>, RuntimeException> { TabGuiConfig.rootEntries }
-			check(Entry.Category("category2") !in topLevel) { "Delete also takes the category out of the top level, got $topLevel" }
-			check(context.computeOnClient<Boolean, RuntimeException> { TabGuiConfig.slot(2)!!.name.isEmpty() }) { "a deleted category is cleared" }
+			check(Entry.decode(moves) !in topLevel) { "Delete also takes the category out of the top level, got $topLevel" }
 
-			// With every category deleted the page shows the Categories row right under the top level; the hidden
-			// groups in between must leave no trace, such as a line across the card
-			context.runOnClient<RuntimeException> { for (i in 0..1) press(TabGuiConfig.tree.getProp("category$i", "delete")!!) }
-			context.waitTicks(10)
+			context.runOnClient<RuntimeException> { OneConfigUI.open(OneConfigDestination.ModConfig(OneConfigPages.modConfig("tabgui.json"))) }
+			context.runOnClient<RuntimeException> { repeat(2) { categoryList().remove(0) } }
+			context.waitTicks(20)
 			context.takeScreenshot("tabgui-6-no-categories")
 			check(context.computeOnClient<List<Entry>, RuntimeException> { TabGuiConfig.rootEntries }.isEmpty()) { "the top level is empty once every category is deleted" }
 			context.setScreen { null }
@@ -350,7 +376,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// A held key acts like a real held key across screens: let go while one is open, down again once it closes,
 			// even though closing it re-reads every keybind from the physical keyboard; a dimension change does the same
 			context.runOnClient<RuntimeException> {
-				TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Chord(listOf(InputConstants.KEY_W)).encode()))
+				root().setAs(arrayOf(Entry.Chord(listOf(InputConstants.KEY_W)).encode()))
 			}
 			context.waitTick()
 			fun forwardDown() = context.computeOnClient<Boolean, RuntimeException> { it.options.keyUp.isDown }
@@ -406,7 +432,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 
 			// The same for a mouse button entry: the real button and the entry, in either order
 			context.runOnClient<RuntimeException> {
-				TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Chord(mouse = listOf(InputConstants.MOUSE_BUTTON_LEFT)).encode()))
+				root().setAs(arrayOf(Entry.Chord(mouse = listOf(InputConstants.MOUSE_BUTTON_LEFT)).encode()))
 			}
 			context.waitTick()
 			fun attackDown() = context.computeOnClient<Boolean, RuntimeException> { it.options.keyAttack.isDown }
@@ -461,10 +487,15 @@ class TabGuiClientGameTest : FabricClientGameTest {
 		return Math.floorMod(after.ordinal - before.ordinal, CameraType.entries.size)
 	}
 
-	/** Sets a category's entries; call on the client thread. */
-	private fun setEntries(category: String, vararg raw: String) = TabGuiConfig.tree.getProp(category, "entries")!!.setAs(arrayOf(*raw))
+	/** Sets the entries of the category at [category] in the list; call on the client thread. */
+	private fun setEntries(category: Int, vararg raw: String) = TabGuiConfig.categories[category].entriesProp.set(arrayOf(*raw))
 
-	private fun press(button: Property<*>) = button.getMetadata<Runnable>("runnable")!!.run()
+	private fun root() = TabGuiConfig.tree.getProp("root")!!
+
+	private fun categoryList() = TreeList.of(TabGuiConfig.tree.getProp("categories")!!)!!
+
+	/** A reference to the category at [index] in the list; call on the client thread. */
+	private fun ref(index: Int) = Entry.Category(TabGuiConfig.categories[index].id).encode()
 
 	private fun rootNames(context: ClientGameTestContext) = context.computeOnClient<List<String>, RuntimeException> {
 		TabGui.navigator.root.children.map { it.entry.label() }

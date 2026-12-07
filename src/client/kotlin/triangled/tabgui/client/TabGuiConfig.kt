@@ -3,38 +3,35 @@ package triangled.tabgui.client
 import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.Minecraft
 import org.polyfrost.oneconfig.api.config.v1.Config
-import org.polyfrost.oneconfig.api.config.v1.ENABLE_TOGGLE_KEY
-import org.polyfrost.oneconfig.api.config.v1.MetaKey
 import org.polyfrost.oneconfig.api.config.v1.MetaKeys
 import org.polyfrost.oneconfig.api.config.v1.Properties
 import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.config.v1.Tree
+import org.polyfrost.oneconfig.api.config.v1.TreeList
 import org.polyfrost.oneconfig.api.config.v1.Visualizer
-import org.polyfrost.oneconfig.api.config.v1.button
 import org.polyfrost.oneconfig.api.config.v1.hidden
 import org.polyfrost.oneconfig.api.config.v1.keybind
 import org.polyfrost.oneconfig.api.config.v1.set
-import org.polyfrost.oneconfig.api.config.v1.switch
 import org.polyfrost.oneconfig.api.config.v1.text
 import org.polyfrost.oneconfig.api.ui.v1.keybind.KeybindHelper
 import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
 import triangled.tabgui.model.Entry
+import java.util.UUID
 import java.util.function.Predicate
 
 /**
  * TabGUI's settings, all on OneConfig's own page. The top level is an ordered list of keybinds, key presses,
- * messages and categories; each category is a group of options with its own such list, so categories can nest.
- * OneConfig cannot add options while its page is open, so the groups come from a fixed pool: "Add category"
- * shows the next unused one and "Delete" hides it again.
+ * messages, mod configs and categories. Categories are a OneConfig tree list: each has its own page with such a list,
+ * and is referenced by id, so categories can nest and appear in several places.
  */
-object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
-	// shortcut: at most this many categories, raise it if someone needs more
-	const val MAX_CATEGORIES = 32
-
-	private val DEFAULTS = listOf(
-		Defaults("Keys", listOf(Entry.Key("key.togglePerspective"), Entry.Key("key.sneak"))),
-		Defaults("Chat", listOf(Entry.Message("/help"))),
+object TabGuiConfig : Config("tabgui.json", null, "TabGUI", Category.UTILITY) {
+	private fun defaults() = listOf(
+		CategoryEntry("keys", "Keys", encode(Entry.Key("key.togglePerspective"), Entry.Key("key.sneak"))),
+		CategoryEntry("chat", "Chat", encode(Entry.Message("/help"))),
 	)
+
+	/** Only holds the list; each category's values live in its tree, which OneConfig saves and loads. */
+	private var categoryList: List<CategoryEntry> = defaults()
 
 	// Only the press: TabGui.init reads the release from the key itself
 	private val activate = NavKey("right", "In / Activate", InputConstants.KEY_RIGHT) { if (it) TabGui.right() }
@@ -46,7 +43,6 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		activate,
 	)
 
-	/** The activation keybind; TabGui reads its release from the bound keys and mouse buttons themselves. */
 	val activation: OneConfigKeybind get() = activate.keybind
 
 	fun repeat(key: Int) {
@@ -64,34 +60,38 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	private fun idleOption(id: String): Float? = (tree?.getProp(id)?.get() as? Float)?.takeIf { it > 0f }
 
-	/** Least game ticks between sends of a held message; a tick is 0.05s. */
+	/** Least game ticks between sends of a held message. */
 	val repeatTicks: Int get() = (((tree?.getProp("repeatDelay")?.get() as? Float) ?: 1f) * 20).toInt().coerceAtLeast(0)
 
-	/** The top level of the TabGUI. */
 	@Suppress("UNCHECKED_CAST")
-	val rootEntries: List<Entry> get() = ((tree?.getProp(TOP, "root")?.get() as Array<String>?) ?: emptyArray()).map(Entry::decode)
+	val rootEntries: List<Entry> get() = ((tree?.getProp("root")?.get() as Array<String>?) ?: emptyArray()).map(Entry::decode)
 
-	/** The categories in use, in the order they were added. */
-	val categories: List<CategorySlot> get() = (0 until MAX_CATEGORIES).mapNotNull(::slot).filter { it.used }
+	val categories: List<CategorySlot> get() = tree?.getProp("categories")?.let { TreeList.of(it) }?.trees().orEmpty().map(::CategorySlot)
 
-	fun slot(index: Int): CategorySlot? = slot("category$index")
+	fun category(id: String): CategorySlot? = categories.find { it.id == id }
 
-	fun slot(id: String): CategorySlot? = (tree?.get(id) as? Tree)?.let(::CategorySlot)
+	private val changed = Predicate<Any?> { TabGui.changed(); false }
 
 	override fun makeTree(): Tree = Tree.tree(id).apply {
-		switch("enabled", "Enabled", true).apply {
-			addMetadata("hidden", true)
-			addMetadata("masterToggle", true)
-		}
-		val defaultRoot = DEFAULTS.indices.map { Entry.Category("category$it") }
-		// A group like the categories below it, so the page spaces and separates them all the same way
-		put(Tree(TOP, "Top level", "What the TabGUI shows first", null).apply {
+		// OneConfig takes a root boolean named "enabled" as the mod's own switch, shown on its card
+		hidden("enabled", true)
+		val root = entriesProp("root", "Top level", "What the TabGUI shows first", encode(*defaults().map { Entry.Category(it.id) }.toTypedArray()), owner = null)
+		root[MetaKeys.CATEGORY] = "General"
+		root[MetaKeys.SUBCATEGORY] = TABS
+		put(root)
+		val categoriesProp = TreeList.property(
+			"categories", "Categories", "Each category opens as a column of its own; add it to a list to show it",
+			{ categoryList }, { categoryList = it }, { CategoryEntry() }, { entry, _ -> categoryTree(entry) }, ::defaults,
+		).apply {
 			this[MetaKeys.CATEGORY] = "General"
 			this[MetaKeys.SUBCATEGORY] = TABS
-			put(entriesProp("root", defaultRoot, owner = null))
-		})
-		for ((index, defaults) in (0 until MAX_CATEGORIES).map { it to DEFAULTS.getOrNull(it) }) put(categoryGroup(index, defaults))
-		button("add", "Categories", "Add category", "Adds an empty category and puts it at the end of the top level", "General", TABS) { addCategory() }
+			this[MetaKeys.FULL_WIDTH] = true
+			// Without a number, which would not follow a category dragged elsewhere in the list
+			addMetadata(TreeList.ENTRY_TITLE, "Category")
+			this[MetaKeys.VISUALIZER] = CategoriesVisualizer()
+		}
+		put(categoriesProp)
+		TreeList.of(categoriesProp)!!.addListener { removeDangling(root) }
 		for (nav in navKeys) keybind(nav.id, nav.title, nav.keybind, category = "General", subcategory = "Controls")
 		put(secondsField(
 			"repeatDelay", "Message repeat delay",
@@ -108,9 +108,8 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 			"Seconds without input before every opened category closes and the first row is selected. 0 never resets",
 			0f, min = 0f, subcategory = IDLE,
 		))
-		val changed = Predicate<Any?> { TabGui.changed(); false }
 		@Suppress("UNCHECKED_CAST")
-		onAll { _, node -> (node as? Tree)?.onAll { _, child -> (child as? Property<Any?>)?.addCallback(changed) } }
+		for (prop in listOf(root, categoriesProp)) (prop as Property<Any?>).addCallback(changed)
 	}
 
 	// A number field rather than a slider: the range is too wide to pick short delays on a slider
@@ -124,66 +123,33 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 			this[MetaKeys.SUBCATEGORY] = subcategory
 		}
 
-	private fun addCategory() {
-		val slots = (0 until MAX_CATEGORIES).mapNotNull(::slot)
-		// Fill the pool in order so the page lists categories in the order they were added, reusing gaps last
-		val free = slots.drop(slots.indexOfLast { it.used } + 1).firstOrNull() ?: slots.firstOrNull { !it.used } ?: return
-		free.used = true
-		root().set((root().get().orEmpty().toList() + Entry.Category(free.id).encode()).toTypedArray())
+	/** One category's page; OneConfig keeps it for as long as the category is in the list. */
+	private fun categoryTree(entry: CategoryEntry): Tree = Tree.tree().apply {
+		val id = hidden("id", entry.id)
+		text("name", "Name", entry.name, placeholder = "Category")
+		// Set on the category's row in the list
+		hidden(ENABLED, true)
+		put(entriesProp("entries", "Entries", null, entry.entries, owner = id))
+		@Suppress("UNCHECKED_CAST")
+		onAll { _, node -> (node as? Property<Any?>)?.addCallback(changed) }
 	}
 
-	@Suppress("UNCHECKED_CAST")
-	private fun root() = tree.getProp(TOP, "root") as Property<Array<String>>
-
-	/** Takes out every reference to the category [id], at the top level and inside other categories. */
-	private fun removeReferences(id: String) {
+	/** Takes references to deleted categories out of the top level and every category. */
+	private fun removeDangling(root: Property<Array<String>>) {
+		val ids = categories.map { it.id }.toSet()
 		// Compared decoded, since a reference may also carry a name
-		fun isRef(raw: String) = (Entry.decode(raw) as? Entry.Category)?.id == id
-		for (prop in listOf(root()) + categories.map { it.entriesProp }) {
+		fun dangling(raw: String) = (Entry.decode(raw) as? Entry.Category)?.id?.let { it !in ids } == true
+		for (prop in listOf(root) + categories.map { it.entriesProp }) {
 			val values = prop.get().orEmpty()
-			if (values.any(::isRef)) prop.set(values.filterNot(::isRef).toTypedArray())
+			if (values.any(::dangling)) prop.set(values.filterNot(::dangling).toTypedArray())
 		}
 	}
 
-	private fun categoryGroup(index: Int, defaults: Defaults?): Tree {
-		val id = "category$index"
-		val group = Tree(id, null, null, null)
-		group[MetaKeys.CATEGORY] = "General"
-		group[MetaKeys.SUBCATEGORY] = TABS
-		val used = group.hidden("used", defaults != null)
-		val nameProp = group.text("name", "Name", defaults?.name.orEmpty(), placeholder = "Category")
-		// OneConfig renders any title object with toString, so the group header follows the category's name
-		val title = object {
-			override fun toString() = nameProp.get().orEmpty().ifBlank { "Category" }
-		}
-		group[MetaKeys.TITLE.forAny()] = title
-		// The group's switch: shown only while the category is in use, and hiding it hides the whole group
-		val toggle = group.switch(ENABLED, "", true, "Show this category in the TabGUI")
-		toggle[MetaKeys.TITLE.forAny()] = title
-		toggle.addDisplayCondition(used, true)
-		group.addMetadata(ENABLE_TOGGLE_KEY, toggle)
-		val delete = group.button("delete", "Delete category", "Delete", "Also takes it out of every list it is in") {
-			removeReferences(id)
-			CategorySlot(group).clear()
-		}
-		val entries = entriesProp("entries", defaults?.entries.orEmpty(), owner = id)
-		group.put(entries)
-		// Like OneConfig's own group switch: the options are greyed out while the category is switched off
-		for (prop in listOf(nameProp, entries, delete)) {
-			prop.addDisplayCondition(toggle, false)
-			// An unused group must have nothing showing at all: OneConfig only leaves a group out of the page when
-			// every option in it is hidden, and otherwise draws it as a 1px line across the card
-			prop.addDisplayCondition(used, true)
-		}
-		return group
-	}
-
-	/** An ordered list of entries; [owner] is the category it belongs to, which it cannot contain. */
-	private fun entriesProp(id: String, def: List<Entry>, owner: String?) =
-		Properties.simple(id, "Entries", null, def.map(Entry::encode).toTypedArray(), Array<String>::class.java).apply {
+	/** An ordered list of entries; [owner] holds the id of the category it belongs to, which it cannot contain. */
+	private fun entriesProp(id: String, title: String, description: String?, def: Array<String>, owner: Property<String>?) =
+		Properties.simple(id, title, description, def, Array<String>::class.java).apply {
 			addMetadata("visualizer", EntriesVisualizer())
 			this[MetaKeys.FULL_WIDTH] = true
-			addMetadata("controlWidth", 10_000) // wider than any column, so the list gets a row of its own
 			if (owner != null) addMetadata(OWNER, owner)
 		}
 
@@ -200,36 +166,24 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 	}
 
 	const val OWNER = "owner"
-	const val TOP = "top"
+
 	private const val TABS = "Tabs"
 	private const val IDLE = "Inactivity"
 	private const val ENABLED = "enabled"
 
-	private class Defaults(val name: String, val entries: List<Entry>)
+	private fun encode(vararg entries: Entry) = entries.map(Entry::encode).toTypedArray()
 
-	@Suppress("UNCHECKED_CAST") // titles may be any object: OneConfig shows them with toString
-	private fun <T> MetaKey<T>.forAny() = this as MetaKey<Any>
+	/** A category's starting values; [id] is how lists refer to it. Plain, settable fields so OneConfig can copy it. */
+	private class CategoryEntry(var id: String = UUID.randomUUID().toString(), var name: String = "", var entries: Array<String> = emptyArray())
 
-	/** One category's options. */
 	@Suppress("UNCHECKED_CAST")
-	class CategorySlot(private val group: Tree) {
-		val id: String get() = group.id
-		private val usedProp get() = group.getProp("used") as Property<Boolean>
-
-		var used: Boolean
-			get() = usedProp.get() == true
-			set(value) { usedProp.set(value) }
-		val shown get() = group.getProp(ENABLED)?.get() != false
-		val name: String get() = (group.getProp("name")?.get() as String?).orEmpty()
-		val entriesProp get() = group.getProp("entries") as Property<Array<String>>
+	class CategorySlot(val tree: Tree) {
+		val id: String get() = (tree.getProp("id")?.get() as String?).orEmpty()
+		val shownProp get() = tree.getProp(ENABLED) as Property<Boolean>
+		val shown get() = shownProp.get() != false
+		val nameProp get() = tree.getProp("name") as Property<String>
+		val name: String get() = nameProp.get().orEmpty()
+		val entriesProp get() = tree.getProp("entries") as Property<Array<String>>
 		val entries: List<Entry> get() = entriesProp.get().orEmpty().map(Entry::decode)
-
-		/** Hides the group and clears it, so adding a category later starts empty. */
-		fun clear() {
-			(group.getProp(ENABLED) as Property<Boolean>).set(true)
-			(group.getProp("name") as Property<String>).set("")
-			entriesProp.set(emptyArray())
-			used = false
-		}
 	}
 }

@@ -20,11 +20,9 @@ object ModConfigs {
 	/** Changes whenever OneConfig's list of configs does; it keeps registering them after startup. */
 	val revision: Int get() = ConfigRegistry.revision
 
-	/** Sorted by mod name, ignoring case. */
 	fun ids(): List<String> = ConfigRegistry.configs.filter(ConfigRegistry::shouldShowModCard)
 		.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title.toString() }).map { it.id }.distinct()
 
-	/** The mod's name, or null when it has no settings listed under [id]. */
 	fun title(id: String): String? = find(id)?.title?.toString()
 
 	fun open(id: String) {
