@@ -18,6 +18,7 @@ import org.polyfrost.oneconfig.api.config.v1.switch
 import org.polyfrost.oneconfig.api.config.v1.text
 import org.polyfrost.oneconfig.api.ui.v1.keybind.KeybindHelper
 import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
+import triangled.tabgui.model.Entry
 import java.util.function.Predicate
 
 /**

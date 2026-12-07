@@ -6,11 +6,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class NavigatorTest {
-	private val jump = Node.Keybind("key.jump")
-	private val hello = Node.Message("hello")
-	private val empty = Node.Category()
-	private val inner = Node.Category(mutableListOf(jump, hello))
-	private val root = Node.Category(mutableListOf(inner, empty, Node.Message("/help")))
+	private val hello = Entry.Message("hello")
+	private val inner = Node(Entry.Category("inner"), listOf(Node(Entry.Key("key.jump")), Node(hello)))
+	private val empty = Node(Entry.Category("empty"))
+	private val root = Node(Entry.Category(""), listOf(inner, empty, Node(Entry.Message("/help"))))
 
 	@Test
 	fun upDownWrap() {
@@ -49,29 +48,5 @@ class NavigatorTest {
 		nav.down()
 		assertNull(nav.right())
 		assertEquals(1, nav.columns.size)
-	}
-
-	@Test
-	fun sanitizeAfterEdits() {
-		val nav = Navigator(root)
-		nav.right()
-		nav.down()
-		inner.children.remove(hello)
-		nav.sanitize()
-		assertEquals(0, nav.columns.last().second)
-
-		root.children.remove(inner)
-		nav.sanitize()
-		assertEquals(1, nav.columns.size)
-	}
-
-	@Test
-	fun sanitizeFollowsMovedCategory() {
-		val nav = Navigator(root)
-		nav.right()
-		root.children.remove(inner)
-		root.children.add(inner)
-		nav.sanitize()
-		assertEquals(listOf(root to 2, inner to 0), nav.columns)
 	}
 }

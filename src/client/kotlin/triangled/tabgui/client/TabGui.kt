@@ -8,7 +8,6 @@ import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonInfo
-import net.minecraft.client.resources.language.I18n
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.oneconfig.api.event.v1.EventManager
 import org.polyfrost.oneconfig.api.event.v1.events.KeyInputEvent
@@ -17,6 +16,7 @@ import org.polyfrost.oneconfig.api.platform.v1.Platform
 import org.polyfrost.oneconfig.api.ui.v1.keybind.KeyModifiers
 import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
 import org.polyfrost.oneconfig.api.ui.v1.keybind.internal.MinecraftKeybindBridgeImpl
+import triangled.tabgui.model.Entry
 import triangled.tabgui.model.Navigator
 import triangled.tabgui.model.Node
 import java.util.function.Consumer
@@ -29,12 +29,8 @@ object TabGui {
 	var version by mutableIntStateOf(0)
 		private set
 
-	/** The keybind or keys held down while the activation key is. */
+	/** The entry held down while the activation key is. */
 	private var held: Held? = null
-
-	/** The message sent again while the activation key is held, and the ticks until it is. */
-	private var heldMessage: Node.Message? = null
-	private var ticksToRepeat = 0
 
 	/** Navigation keys held down, by name; a set so a missed release clears on the next press and release. */
 	private val keysDown = mutableSetOf<String>()
@@ -63,7 +59,7 @@ object TabGui {
 			if (event.state == KeyInputEvent.REPEAT && !simulating && event.key in TabGuiConfig.activationKeys) held?.repeat?.invoke()
 		})
 		EventManager.register(TickEvent.End::class.java, Runnable {
-			heldMessage?.let { if (--ticksToRepeat <= 0) send(it) }
+			held?.tick?.invoke()
 			// Mods keep registering configs after the tree is first built; rebuild only when the list really changed
 			if (ModConfigs.revision != configRevision) {
 				configRevision = ModConfigs.revision
@@ -85,11 +81,7 @@ object TabGui {
 
 	/** The activation key: [pressed] is false when it is let go, which lets go of a held keybind too. */
 	fun right(pressed: Boolean) {
-		if (pressed) navigate { nav -> nav.right()?.let(::activate) }
-		else {
-			heldMessage = null
-			release()
-		}
+		if (pressed) navigate { nav -> nav.right()?.let(::activate) } else release()
 	}
 
 	/** Redraws the HUD without changing any state, e.g. after a style option changed. */
@@ -125,11 +117,11 @@ object TabGui {
 		release?.invoke()
 	}
 
-	private fun activate(node: Node) {
+	private fun activate(entry: Entry) {
 		release()
-		when (node) {
-			is Node.Keybind -> {
-				val mapping = KeyMapping.get(node.mapping)
+		when (entry) {
+			is Entry.Key -> {
+				val mapping = KeyMapping.get(entry.mapping)
 				if (mapping != null && !mapping.isUnbound) {
 					// Its bound key, pressed for real, so everything that key does in game happens
 					val key = mapping.key
@@ -142,19 +134,24 @@ object TabGui {
 				} else {
 					// A OneConfig keybind: its Controls entry is a detached mirror, so run its own action instead.
 					// OneConfig ignores key repeats, so holding it does not repeat either
-					val bind = oneConfigKeybind(node.mapping) ?: return
+					val bind = oneConfigKeybind(entry.mapping) ?: return
 					val _ = bind.action(true)
-					held = Held(repeat = {}, release = { val _ = bind.action(false) })
+					held = Held(release = { val _ = bind.action(false) })
 				}
 			}
-			is Node.Chord -> held = press(modifierKeys(node.mods) + node.keys, node.mouse)
+			is Entry.Chord -> held = press(modifierKeys(entry.mods) + entry.keys, entry.mouse)
 			// Sent on press, then again every repeat delay while held
-			is Node.Message -> {
-				heldMessage = node
-				send(node)
+			is Entry.Message -> {
+				var ticks = 0
+				fun sendNow() {
+					ticks = TabGuiConfig.repeatTicks
+					send(entry.text)
+				}
+				sendNow()
+				held = Held(tick = { if (--ticks <= 0) sendNow() })
 			}
-			is Node.Config -> ModConfigs.open(node.id)
-			is Node.Category -> Unit
+			is Entry.Config -> ModConfigs.open(entry.id)
+			is Entry.Category -> Unit
 		}
 	}
 
@@ -210,7 +207,8 @@ object TabGui {
 		return MinecraftKeybindBridgeImpl.instance()?.bindFor(mirror)
 	}
 
-	private class Held(val repeat: () -> Unit, val release: () -> Unit)
+	/** [repeat] runs on each OS key repeat of the activation key, [tick] every game tick. */
+	private class Held(val repeat: () -> Unit = {}, val release: () -> Unit = {}, val tick: () -> Unit = {})
 
 	private inline fun simulate(block: () -> Unit) {
 		simulating = true
@@ -230,43 +228,30 @@ object TabGui {
 		else -> 0
 	}
 
-	private fun send(message: Node.Message) {
-		ticksToRepeat = TabGuiConfig.repeatTicks
+	private fun send(message: String) {
 		val connection = Minecraft.getInstance().player?.connection ?: return
-		val text = message.text.trim()
+		val text = message.trim()
 		when {
 			text.startsWith("/") -> connection.sendCommand(text.drop(1))
 			text.isNotEmpty() -> connection.sendChat(text)
 		}
 	}
 
-	private fun buildTree(): Node.Category {
+	private fun buildTree(): Node {
 		configIds = ModConfigs.ids()
-		return Node.Category(nodes(TabGuiConfig.rootEntries, emptySet()))
+		return Node(Entry.Category(""), nodes(TabGuiConfig.rootEntries, emptySet()))
 	}
 
-	/** Turns [entries] into nodes, skipping empty entries, switched-off and deleted categories, and any category already in [path]. */
-	private fun nodes(entries: List<Entry>, path: Set<String>): MutableList<Node> = entries.mapNotNullTo(mutableListOf()) { entry ->
-		val name = entry.name.ifBlank { null }
+	/** Turns [entries] into nodes, skipping empty entries, missing mods, switched-off and deleted categories, and any category already in [path]. */
+	private fun nodes(entries: List<Entry>, path: Set<String>): List<Node> = entries.mapNotNull { entry ->
 		when (entry) {
-			is Entry.Key -> Node.Keybind(entry.mapping, name)
-			is Entry.Chord -> if (entry.keys.isEmpty() && entry.mouse.isEmpty()) null else Node.Chord(entry.keys, entry.mouse, entry.mods, name)
-			is Entry.Message -> if (entry.text.isBlank()) null else Node.Message(entry.text, name)
-			// A removed mod, or one whose config is gone, is left out like a deleted category
-			is Entry.Config -> if (ModConfigs.title(entry.id) == null) null else Node.Config(entry.id, name)
+			is Entry.Key -> Node(entry)
+			is Entry.Chord -> if (entry.keys.isEmpty() && entry.mouse.isEmpty()) null else Node(entry)
+			is Entry.Message -> if (entry.text.isBlank()) null else Node(entry)
+			is Entry.Config -> if (ModConfigs.title(entry.id) == null) null else Node(entry)
 			is Entry.Category -> TabGuiConfig.slot(entry.id)?.takeIf { it.used && it.shown && entry.id !in path }?.let { slot ->
-				Node.Category(nodes(slot.entries, path + entry.id), name ?: slot.name.ifBlank { null })
+				Node(entry, nodes(slot.entries, path + entry.id))
 			}
 		}
 	}
 }
-
-fun Node.displayName(): String = when (this) {
-	is Node.Category -> name ?: "Category"
-	is Node.Keybind -> name ?: keyLabel(mapping)
-	is Node.Message -> name ?: text
-	is Node.Chord -> name ?: chordLabel(keys, mouse, mods)
-	is Node.Config -> name ?: ModConfigs.title(id) ?: id
-}
-
-fun keyLabel(mapping: String): String = KeyMapping.get(mapping)?.let { I18n.get(it.name) } ?: mapping

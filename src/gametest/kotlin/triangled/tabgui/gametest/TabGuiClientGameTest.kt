@@ -21,13 +21,12 @@ import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigPages
 import org.polyfrost.oneconfig.internal.ui.api.ConfigData
 import org.polyfrost.oneconfig.internal.ui.api.ConfigRegistry
 import org.polyfrost.oneconfig.internal.ui.api.ConfigSource
-import triangled.tabgui.client.Entry
 import triangled.tabgui.client.ModConfigs
 import triangled.tabgui.client.TabGuiConfig
 import triangled.tabgui.client.TabGUIClient
 import triangled.tabgui.client.TabGui
-import triangled.tabgui.client.displayName
-import triangled.tabgui.model.Node
+import triangled.tabgui.client.label
+import triangled.tabgui.model.Entry
 
 /** Drives the TabGUI with real arrow-key input in a fresh singleplayer world and saves screenshots for review. */
 class TabGuiClientGameTest : FabricClientGameTest {
@@ -78,7 +77,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// Holding the activation key on a message sends it again every repeat delay (0.5s here)
 			context.runOnClient<RuntimeException> {
 				TabGuiConfig.tree.getProp("repeatDelay")!!.setAs(0.5f)
-				setEntries("category1", "msg:/experience add @s 1 levels")
+				setEntries("category1", Entry.Message("/experience add @s 1 levels").encode())
 			}
 			tap(context, InputConstants.KEY_DOWN)
 			tap(context, InputConstants.KEY_RIGHT)
@@ -90,7 +89,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.waitTicks(30)
 			val sends = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel } - levelsBefore
 			check(sends == 5) { "a held message is sent on press and then every repeat delay until let go, sent $sends times" }
-			context.runOnClient<RuntimeException> { setEntries("category1", "msg:/help") }
+			context.runOnClient<RuntimeException> { setEntries("category1", Entry.Message("/help").encode()) }
 
 			tap(context, InputConstants.KEY_LEFT)
 
@@ -114,7 +113,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			// Row paddings apply, and a bottom-right growth anchor mirrors the TabGUI: columns open right to left with
 			// "<" markers, lined up at the bottom (Keys gets a third row so the columns differ in height)
 			context.runOnClient<RuntimeException> {
-				setEntries("category0", "key:key.togglePerspective", "key:key.sneak", "key:key.jump")
+				setEntries("category0", Entry.Key("key.togglePerspective").encode(), Entry.Key("key.sneak").encode(), Entry.Key("key.jump").encode())
 				TabGUIClient.hud.apply {
 					for ((id, value) in listOf("Left" to 10f, "Top" to 4f, "Right" to 2f, "Bottom" to 6f)) tree.getProp("rowPadding$id")!!.setAs(value)
 					setGrowthAnchorKeepingPosition(HudAnchor.BottomRight)
@@ -187,7 +186,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 
 			// A OneConfig keybind (listed in Controls through OneConfig's mirror) fires its own action, like
 			// other mods' OneConfig toggles; here TabGUI's own "Down" keybind moves the selection
-			context.runOnClient<RuntimeException> { setEntries("category0", "key:TabGUI Down", *DEFAULT_KEYS) }
+			context.runOnClient<RuntimeException> { setEntries("category0", Entry.Key("TabGUI Down").encode(), *DEFAULT_KEYS) }
 			tap(context, InputConstants.KEY_RIGHT)
 			tap(context, InputConstants.KEY_RIGHT)
 			context.waitTicks(2)
@@ -202,7 +201,7 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				return screen
 			}
 			val vanillaScreen = screenAfter(InputConstants.KEY_E)
-			context.runOnClient<RuntimeException> { setEntries("category0", "key:key.inventory") }
+			context.runOnClient<RuntimeException> { setEntries("category0", Entry.Key("key.inventory").encode()) }
 			tap(context, InputConstants.KEY_RIGHT)
 			val tabGuiScreen = screenAfter(InputConstants.KEY_RIGHT)
 			check(tabGuiScreen == vanillaScreen) { "a keybind entry acts like its real key: vanilla E left $vanillaScreen, TabGUI $tabGuiScreen" }
@@ -297,24 +296,24 @@ class TabGuiClientGameTest : FabricClientGameTest {
 				check(added.used && added.name.isEmpty() && added.entries.isEmpty()) { "Add category shows the next empty category" }
 				TabGuiConfig.tree.getProp("category2", "name")!!.setAs("Moves")
 				// Mixed order, plus Chat nested inside; Chat in turn lists Moves, a loop the TabGUI must cut off
-				setEntries("category2", "msg:hi", Entry.Key("key.jump", "Hop").encode(), "cat:category1")
-				setEntries("category1", "msg:/help", "cat:category2")
+				setEntries("category2", Entry.Message("hi").encode(), Entry.Key("key.jump", "Hop").encode(), Entry.Category("category1").encode())
+				setEntries("category1", Entry.Message("/help").encode(), Entry.Category("category2").encode())
 			}
 			context.waitTicks(10)
 			context.takeScreenshot("tabgui-5-category-added")
 			check(rootNames(context) == listOf("Keys", "Chat", "Moves")) { "Add category puts it at the end of the top level, got ${rootNames(context)}" }
 			check(children(context, 2) == listOf("hi", "Hop", "Chat")) { "entries keep their order and categories nest, got ${children(context, 2)}" }
 			val nestedChat = context.computeOnClient<List<String>, RuntimeException> {
-				((TabGui.navigator.root.children[2] as Node.Category).children[2] as Node.Category).children.map { it.displayName() }
+				TabGui.navigator.root.children[2].children[2].children.map { it.entry.label() }
 			}
 			check(nestedChat == listOf("/help")) { "a category is not listed inside itself, got $nestedChat" }
 
 			// The top level orders everything, and needs no categories at all
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf("cat:category2", "msg:/help", "cat:category0")) }
+			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Category("category2").encode(), Entry.Message("/help").encode(), Entry.Category("category0").encode())) }
 			check(rootNames(context) == listOf("Moves", "/help", "Keys")) { "the top level sets the order, got ${rootNames(context)}" }
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf("key:key.jump")) }
+			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Key("key.jump").encode())) }
 			check(rootNames(context) == listOf("Jump")) { "the top level works without categories, got ${rootNames(context)}" }
-			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf("cat:category0", "cat:category1", "cat:category2")) }
+			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Category("category0").encode(), Entry.Category("category1").encode(), Entry.Category("category2").encode())) }
 
 			context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp("category0", "enabled")!!.setAs(false) }
 			check(rootNames(context) == listOf("Chat", "Moves")) { "a switched-off category leaves the HUD, got ${rootNames(context)}" }
@@ -370,21 +369,21 @@ class TabGuiClientGameTest : FabricClientGameTest {
 	private fun press(button: Property<*>) = button.getMetadata<Runnable>("runnable")!!.run()
 
 	private fun rootNames(context: ClientGameTestContext) = context.computeOnClient<List<String>, RuntimeException> {
-		TabGui.navigator.root.children.map { it.displayName() }
+		TabGui.navigator.root.children.map { it.entry.label() }
 	}
 
 	private fun children(context: ClientGameTestContext, index: Int) = context.computeOnClient<List<String>, RuntimeException> {
-		(TabGui.navigator.root.children[index] as Node.Category).children.map { it.displayName() }
+		TabGui.navigator.root.children[index].children.map { it.entry.label() }
 	}
 
 	private fun shown(context: ClientGameTestContext) = context.computeOnClient<Boolean, RuntimeException> { TabGUIClient.hud.shouldShow() }
 
 	/** Selected entry name and index for each open column. */
 	private fun path(context: ClientGameTestContext) = context.computeOnClient<List<Pair<String, Int>>, RuntimeException> {
-		TabGui.navigator.columns.map { (category, index) -> category.children[index].displayName() to index }
+		TabGui.navigator.columns.map { (category, index) -> category.children[index].entry.label() to index }
 	}
 
 	private companion object {
-		val DEFAULT_KEYS = arrayOf("key:key.togglePerspective", "key:key.sneak")
+		val DEFAULT_KEYS = arrayOf(Entry.Key("key.togglePerspective").encode(), Entry.Key("key.sneak").encode())
 	}
 }

@@ -29,7 +29,7 @@ import org.polyfrost.oneconfig.api.hud.v1.Hud
 import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
 import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
 import org.polyfrost.oneconfig.api.ui.v1.platform.OneConfigScreens
-import triangled.tabgui.model.Node
+import triangled.tabgui.model.Entry
 import java.util.function.Predicate
 
 /**
@@ -67,9 +67,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 	// These are plain fields, not Compose state, so redraw when the HUD editor changes one
 	@Suppress("UNCHECKED_CAST") // the callback ignores the value, so its type does not matter
 	override fun addCallbacks(tree: Tree) {
-		for (id in arrayOf("highlightColor", "selectedLabelColor", "arrowGap", "columnGap", "rowPaddingLeft", "rowPaddingTop", "rowPaddingRight", "rowPaddingBottom", "highlightRadius")) {
-			(tree.getProp(id) as Property<Any?>?)?.addCallback(Predicate { TabGui.redraw(); false })
-		}
+		tree.onAll { _, node -> (node as? Property<Any?>)?.addCallback(Predicate { TabGui.redraw(); false }) }
 	}
 
 	override fun multipleInstancesAllowed() = false
@@ -101,14 +99,14 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 		NodeRow(gap = columnGap) {
 			for ((category, selected) in if (rightToLeft) columns.asReversed() else columns) {
 				// Only the root can be an open empty category, since the navigator never enters one
-				val names = category.children.map { it.displayName() }.ifEmpty { listOf(EMPTY_HINT) }
+				val names = category.children.map { it.entry.label() }.ifEmpty { listOf(EMPTY_HINT) }
 				// Every row gets the width of the longest name, plus the arrow gap and marker if any row has one
-				val arrowSpace = if (category.children.any { it is Node.Category }) style.arrowGap + measure(style.arrow, style.text) else 0f
+				val arrowSpace = if (category.children.any { it.entry is Entry.Category }) style.arrowGap + measure(style.arrow, style.text) else 0f
 				val contentWidth = names.maxOf { measure(it, style.text) } + arrowSpace
 				// OneConfig's padding settings go around each column; clipping keeps the highlight inside rounded corners
 				NodeColumn(modifier = hudBackground().clip(bgRadius).align(columnAlign).padding(PolyInsets(padLeft, padTop, padRight, padBottom))) {
 					if (category.children.isEmpty()) Row(EMPTY_HINT, contentWidth, false, false, style)
-					category.children.forEachIndexed { i, node -> Row(names[i], contentWidth, i == selected, node is Node.Category, style) }
+					category.children.forEachIndexed { i, node -> Row(names[i], contentWidth, i == selected, node.entry is Entry.Category, style) }
 				}
 			}
 		}

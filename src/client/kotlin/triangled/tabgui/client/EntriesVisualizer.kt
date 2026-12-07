@@ -26,6 +26,7 @@ import org.polyfrost.oneconfig.api.ui.v1.components.KeybindField
 import org.polyfrost.oneconfig.api.ui.v1.components.Select
 import org.polyfrost.oneconfig.api.ui.v1.components.TextButton
 import org.polyfrost.oneconfig.api.ui.v1.components.TextField
+import triangled.tabgui.model.Entry
 import java.util.function.Predicate
 
 /**
@@ -52,10 +53,8 @@ class EntriesVisualizer : Visualizer {
 		TabGui.version // redraw when a category is added, deleted or renamed
 		// A category cannot list itself; deeper loops are cut off when the TabGUI is built
 		val owner = prop.getMetadata<String>(TabGuiConfig.OWNER)
-		val categories = TabGuiConfig.categories.filter { it.id != owner }.associate { it.id to it.name.ifBlank { "Category" } }
-		val categoryLabel = { id: String -> categories[id] ?: "Deleted category" }
+		val categories = TabGuiConfig.categories.map { it.id }.filter { it != owner }
 		val configs = remember { ModConfigs.ids() }
-		val configLabel = { id: String -> ModConfigs.title(id) ?: "Missing mod" }
 		val mappings = remember { Minecraft.getInstance().options.keyMappings.map(KeyMapping::getName).sortedBy(::keyLabel) }
 		Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
 			entries.forEachIndexed { index, raw ->
@@ -65,8 +64,8 @@ class EntriesVisualizer : Visualizer {
 					when (entry) {
 						is Entry.Key -> Select(entry.mapping, mappings, { replace(entry.copy(mapping = it).encode()) }, Modifier.weight(2f), label = ::keyLabel)
 						is Entry.Message -> TextField(entry.text, { replace(entry.copy(text = it).encode()) }, Modifier.weight(2f), placeholder = "Chat message or /command")
-						is Entry.Category -> Select(entry.id, categories.keys.toList(), { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = categoryLabel)
-						is Entry.Config -> Select(entry.id, (configs + entry.id).distinct(), { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = configLabel)
+						is Entry.Category -> Select(entry.id, categories, { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = { Entry.Category(it).defaultLabel() })
+						is Entry.Config -> Select(entry.id, (configs + entry.id).distinct(), { replace(entry.copy(id = it).encode()) }, Modifier.weight(2f), label = { Entry.Config(it).defaultLabel() })
 						// OneConfig's own recorder: click it, then press the keys (Escape clears)
 						is Entry.Chord -> KeybindField(
 							chordKeybind(entry.keys, entry.mouse, entry.mods),
@@ -75,14 +74,7 @@ class EntriesVisualizer : Visualizer {
 						)
 					}
 					// The name shown in the TabGUI; empty keeps the default, which the placeholder shows
-					val default = when (entry) {
-						is Entry.Key -> keyLabel(entry.mapping)
-						is Entry.Message -> entry.text.ifBlank { "Name" }
-						is Entry.Category -> categoryLabel(entry.id)
-						is Entry.Config -> configLabel(entry.id)
-						is Entry.Chord -> chordLabel(entry.keys, entry.mouse, entry.mods)
-					}
-					TextField(entry.name, { replace(entry.named(it).encode()) }, Modifier.weight(1f), placeholder = default)
+					TextField(entry.name, { replace(entry.named(it).encode()) }, Modifier.weight(1f), placeholder = entry.defaultLabel().ifBlank { "Name" })
 					TextButton("Up", { move(index, -1) }, size = ControlSize.Compact, enabled = index > 0)
 					TextButton("Down", { move(index, 1) }, size = ControlSize.Compact, enabled = index < entries.lastIndex)
 					TextButton("Delete", { set(entries.filterIndexed { i, _ -> i != index }) }, style = ControlStyle.Danger, size = ControlSize.Compact)
@@ -93,7 +85,7 @@ class EntriesVisualizer : Visualizer {
 				TextButton("+ Key press", { set(entries + Entry.Chord().encode()) }, Modifier.weight(1f), size = ControlSize.Compact, fillWidth = true)
 				TextButton("+ Message", { set(entries + Entry.Message("").encode()) }, Modifier.weight(1f), size = ControlSize.Compact, fillWidth = true)
 				TextButton(
-					"+ Category", { set(entries + Entry.Category(categories.keys.first()).encode()) }, Modifier.weight(1f),
+					"+ Category", { set(entries + Entry.Category(categories.first()).encode()) }, Modifier.weight(1f),
 					size = ControlSize.Compact, enabled = categories.isNotEmpty(), fillWidth = true,
 				)
 				TextButton(

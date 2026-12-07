@@ -1,31 +1,35 @@
-package triangled.tabgui.client
+package triangled.tabgui.model
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
 
-/** One stored entry, as JSON: its type, its value and the user's name for it (blank means the default name). */
+/** One entry of the TabGUI, stored as JSON: its type, its value and the user's name for it (blank means the default name). */
 sealed class Entry {
 	abstract val name: String
 
 	abstract fun named(name: String): Entry
 
+	/** Fires the KeyMapping whose translation key is [mapping], e.g. "key.jump". */
 	data class Key(val mapping: String, override val name: String = "") : Entry() {
 		override fun named(name: String) = copy(name = name)
 	}
 
+	/** Sends [text] to chat, or runs it as a command when it starts with "/". */
 	data class Message(val text: String, override val name: String = "") : Entry() {
 		override fun named(name: String) = copy(name = name)
 	}
 
-	/** Keys pressed as if typed: [keys] and [mouse] are platform input codes, [mods] OneConfig's modifier flags. */
+	/**
+	 * Presses keys as if they were typed, so whatever they do in game happens, including combos like F3 + H.
+	 * [keys] and [mouse] are platform input codes pressed in order after the modifier keys in [mods] (OneConfig's flags).
+	 */
 	data class Chord(val keys: List<Int> = emptyList(), val mouse: List<Int> = emptyList(), val mods: Int = 0, override val name: String = "") : Entry() {
 		override fun named(name: String) = copy(name = name)
 	}
 
-	/** Opens a mod's settings; [id] is its config's id, as [ModConfigs] lists it. */
+	/** Opens the settings of the mod whose config is listed as [id]. */
 	data class Config(val id: String, override val name: String = "") : Entry() {
 		override fun named(name: String) = copy(name = name)
 	}
@@ -54,14 +58,9 @@ sealed class Entry {
 	}.toString()
 
 	companion object {
-		/** Also reads the short "key:", "msg:" and "cat:" form; anything unreadable becomes a message so nothing is lost. */
+		/** Anything unreadable becomes a message holding the raw text, so nothing is lost. */
 		fun decode(raw: String): Entry {
-			val json = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
-				?: return when {
-					raw.startsWith("key:") -> Key(raw.removePrefix("key:"))
-					raw.startsWith("cat:") -> Category(raw.removePrefix("cat:"))
-					else -> Message(raw.removePrefix("msg:"))
-				}
+			val json = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrElse { return Message(raw) }
 			fun ints(array: JsonElement?) = array?.asJsonArray?.map { it.asInt }.orEmpty()
 			val value = json["value"]?.asString.orEmpty()
 			val name = json["name"]?.asString.orEmpty()
@@ -75,10 +74,3 @@ sealed class Entry {
 		}
 	}
 }
-
-/** A keybind holding [keys], [mouse] and [mods], only for OneConfig's recorder and labels; never registered. */
-fun chordKeybind(keys: List<Int>, mouse: List<Int>, mods: Int) =
-	OneConfigKeybind(keys.toIntArray().takeIf { it.isNotEmpty() }, mouse.toIntArray().takeIf { it.isNotEmpty() }, mods.toByte(), 0L) { true }
-
-/** Like "Ctrl + G" or "F3 + H"; "None" when no key is set. */
-fun chordLabel(keys: List<Int>, mouse: List<Int>, mods: Int): String = chordKeybind(keys, mouse, mods).displayName()
