@@ -36,7 +36,8 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		Defaults("Chat", listOf(Entry.Message("/help"))),
 	)
 
-	private val activate = NavKey("right", "In / Activate", InputConstants.KEY_RIGHT, TabGui::right)
+	// Only the press: TabGui.init reads the release from the key itself
+	private val activate = NavKey("right", "In / Activate", InputConstants.KEY_RIGHT) { if (it) TabGui.right() }
 
 	private val navKeys = listOf(
 		NavKey("up", "Up", InputConstants.KEY_UP) { if (it) TabGui.up() },
@@ -45,8 +46,13 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		activate,
 	)
 
-	/** The keys the activation keybind is bound to. */
-	val activationKeys: IntArray get() = activate.keybind.keyCodes ?: IntArray(0)
+	/** The activation keybind; TabGui reads its release from the bound keys and mouse buttons themselves. */
+	val activation: OneConfigKeybind get() = activate.keybind
+
+	fun repeat(key: Int) {
+		if (Minecraft.getInstance().gui.screen() != null) return
+		navKeys.find { it !== activate && it.keybind.keyCodes?.contains(key) == true }?.action?.invoke(true)
+	}
 
 	val enabled: Boolean get() = tree?.getProp("enabled")?.get() as? Boolean ?: true
 
@@ -58,8 +64,8 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	private fun idleOption(id: String): Float? = (tree?.getProp(id)?.get() as? Float)?.takeIf { it > 0f }
 
-	/** Game ticks between sends of a held message; a tick is 0.05s. */
-	val repeatTicks: Int get() = (((tree?.getProp("repeatDelay")?.get() as? Float) ?: 1f) * 20).toInt().coerceAtLeast(1)
+	/** Least game ticks between sends of a held message; a tick is 0.05s. */
+	val repeatTicks: Int get() = (((tree?.getProp("repeatDelay")?.get() as? Float) ?: 1f) * 20).toInt().coerceAtLeast(0)
 
 	/** The top level of the TabGUI. */
 	@Suppress("UNCHECKED_CAST")
@@ -89,8 +95,8 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 		for (nav in navKeys) keybind(nav.id, nav.title, nav.keybind, category = "General", subcategory = "Controls")
 		put(secondsField(
 			"repeatDelay", "Message repeat delay",
-			"Seconds between sends of a message while the activation key is held. Servers may kick for chat spam below about 0.5s",
-			1f, min = 0.1f, subcategory = "Controls",
+			"Least seconds between sends of a held message. 0 sends on key repeat rate.",
+			1f, min = 0f, subcategory = "Controls",
 		))
 		put(secondsField(
 			"hideAfter", "Hide when idle",
@@ -131,7 +137,7 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 
 	/** Takes out every reference to the category [id], at the top level and inside other categories. */
 	private fun removeReferences(id: String) {
-		// Compared decoded, since one entry can be written in more than one way (a name, the short form)
+		// Compared decoded, since a reference may also carry a name
 		fun isRef(raw: String) = (Entry.decode(raw) as? Entry.Category)?.id == id
 		for (prop in listOf(root()) + categories.map { it.entriesProp }) {
 			val values = prop.get().orEmpty()
@@ -181,20 +187,16 @@ object TabGuiConfig : Config("tabgui", null, "TabGUI", Category.UTILITY) {
 			if (owner != null) addMetadata(OWNER, owner)
 		}
 
-	/**
-	 * A navigation keybind; [action] runs with true on press and false on release. Tracked in screens and while
-	 * typing, so a held entry stays held when a screen opens, as a real held key does; presses there are ignored.
-	 */
-	private class NavKey(val id: String, val title: String, key: Int, action: (Boolean) -> Unit) {
-		val keybind: OneConfigKeybind = KeybindHelper.builder().key(key).name("TabGUI $title").category("TabGUI")
-			.inScreens().firesWhileTyping().action { pressed ->
-				// A key press entry may press a navigation key itself; acting on it would activate the entry again
-				if (!TabGui.simulating && !(pressed && Minecraft.getInstance().gui.screen() != null)) {
-					TabGui.input(id, pressed)
-					action(pressed)
-				}
-				true
-			}.register()
+	/** A navigation keybind, ignored in screens; [action] runs with true on press and false on release. */
+	private class NavKey(val id: String, val title: String, key: Int, val action: (Boolean) -> Unit) {
+		val keybind: OneConfigKeybind = KeybindHelper.builder().key(key).name("TabGUI $title").category("TabGUI").action { pressed ->
+			// A key press entry may press a navigation key itself; acting on it would activate the entry again
+			if (!TabGui.simulating) {
+				TabGui.input(id, pressed)
+				action(pressed)
+			}
+			true
+		}.register()
 	}
 
 	const val OWNER = "owner"

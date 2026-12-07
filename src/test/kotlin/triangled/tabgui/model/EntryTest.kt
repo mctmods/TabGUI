@@ -15,5 +15,7 @@ class EntryTest {
 	fun unreadableBecomesMessage() {
 		assertEquals(Entry.Message("not json"), Entry.decode("not json"))
 		assertEquals(Entry.Message("[1]"), Entry.decode("[1]"))
+		val wrongTypes = """{"type":"chord","keys":"a"}"""
+		assertEquals(Entry.Message(wrongTypes), Entry.decode(wrongTypes))
 	}
 }

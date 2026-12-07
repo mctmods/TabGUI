@@ -59,18 +59,18 @@ sealed class Entry {
 
 	companion object {
 		/** Anything unreadable becomes a message holding the raw text, so nothing is lost. */
-		fun decode(raw: String): Entry {
-			val json = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrElse { return Message(raw) }
+		fun decode(raw: String): Entry = runCatching {
+			val json = JsonParser.parseString(raw).asJsonObject
 			fun ints(array: JsonElement?) = array?.asJsonArray?.map { it.asInt }.orEmpty()
 			val value = json["value"]?.asString.orEmpty()
 			val name = json["name"]?.asString.orEmpty()
-			return when (json["type"]?.asString) {
+			when (json["type"]?.asString) {
 				"key" -> Key(value, name)
 				"category" -> Category(value, name)
 				"config" -> Config(value, name)
 				"chord" -> Chord(ints(json["keys"]), ints(json["mouse"]), json["mods"]?.asInt ?: 0, name)
 				else -> Message(value, name)
 			}
-		}
+		}.getOrElse { Message(raw) }
 	}
 }

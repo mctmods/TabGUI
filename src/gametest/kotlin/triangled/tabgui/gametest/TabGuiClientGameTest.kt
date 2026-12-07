@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.CameraType
 import net.minecraft.client.gui.screens.ChatScreen
 import net.minecraft.client.input.KeyEvent
+import net.minecraft.world.level.Level
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.compose.render.PolyColor
 import org.polyfrost.oneconfig.api.config.v1.Config
@@ -16,6 +17,7 @@ import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
 import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
 import org.polyfrost.oneconfig.api.ui.v1.OneConfigUI
+import org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind
 import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigDestination
 import org.polyfrost.oneconfig.api.ui.v1.page.OneConfigPages
 import org.polyfrost.oneconfig.internal.ui.api.ConfigData
@@ -31,7 +33,6 @@ import triangled.tabgui.model.Entry
 /** Drives the TabGUI with real arrow-key input in a fresh singleplayer world and saves screenshots for review. */
 class TabGuiClientGameTest : FabricClientGameTest {
 	override fun runTest(context: ClientGameTestContext) {
-		check(!shown(context)) { "HUD hidden before any world is loaded" }
 		// Cheats on, so a command entry can be checked through its effect
 		context.worldBuilder().adjustSettings { it.setAllowCommands(true) }.create().use { world ->
 			world.connection.waitForChunksRender()
@@ -45,6 +46,10 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			tap(context, InputConstants.KEY_UP) // wraps to the bottom
 			context.waitTick()
 			check(path(context) == listOf("Chat" to 1)) { "up/down wrap, got ${path(context)}" }
+
+			// A held navigation key moves again on each OS key repeat, as in any list
+			holdWithRepeat(context, InputConstants.KEY_DOWN)
+			check(path(context) == listOf("Chat" to 1)) { "a held down key moves on its repeat too, got ${path(context)}" }
 
 			tap(context, InputConstants.KEY_UP)
 			tap(context, InputConstants.KEY_RIGHT)
@@ -74,21 +79,29 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			check(!context.computeOnClient<Boolean, RuntimeException> { it.options.keyShift.isDown }) { "Sneak is let go with the activation key" }
 			tap(context, InputConstants.KEY_UP)
 
-			// Holding the activation key on a message sends it again every repeat delay (0.5s here)
-			context.runOnClient<RuntimeException> {
-				TabGuiConfig.tree.getProp("repeatDelay")!!.setAs(0.5f)
-				setEntries("category1", Entry.Message("/experience add @s 1 levels").encode())
-			}
+			// Holding the activation key on a message sends it on press and on key repeats, at most once per repeat delay
+			context.runOnClient<RuntimeException> { setEntries("category1", Entry.Message("/experience add @s 1 levels").encode()) }
 			tap(context, InputConstants.KEY_DOWN)
 			tap(context, InputConstants.KEY_RIGHT)
 			check(path(context) == listOf("Chat" to 1, "/experience add @s 1 levels" to 0)) { "on the message entry, got ${path(context)}" }
-			val levelsBefore = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel }
-			context.input.holdKey(InputConstants.KEY_RIGHT)
-			context.waitTicks(45) // let go between sends, so the count does not depend on a race with the 50th tick
-			context.input.releaseKey(InputConstants.KEY_RIGHT)
-			context.waitTicks(30)
-			val sends = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel } - levelsBefore
-			check(sends == 5) { "a held message is sent on press and then every repeat delay until let go, sent $sends times" }
+			/** Holds the activation key with key repeats [gaps] ticks apart and returns how many times the message was sent. */
+			fun sendsWhileHeld(delay: Float, vararg gaps: Int): Int {
+				context.runOnClient<RuntimeException> { TabGuiConfig.tree.getProp("repeatDelay")!!.setAs(delay) }
+				val before = context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel }
+				context.input.holdKey(InputConstants.KEY_RIGHT)
+				context.waitTick()
+				for (gap in gaps) {
+					context.waitTicks(gap)
+					repeat(context, InputConstants.KEY_RIGHT)
+				}
+				context.input.releaseKey(InputConstants.KEY_RIGHT)
+				context.waitTicks(30)
+				return context.computeOnClient<Int, RuntimeException> { it.player!!.experienceLevel } - before
+			}
+			val throttled = sendsWhileHeld(0.5f, 0, 10, 0)
+			check(throttled == 2) { "with a 0.5s delay, only the repeat 10 ticks later sends again: sent $throttled times" }
+			val unthrottled = sendsWhileHeld(0f, 0, 0, 0)
+			check(unthrottled == 4) { "with no delay, every key repeat sends: sent $unthrottled times" }
 			context.runOnClient<RuntimeException> { setEntries("category1", Entry.Message("/help").encode()) }
 
 			tap(context, InputConstants.KEY_LEFT)
@@ -333,6 +346,88 @@ class TabGuiClientGameTest : FabricClientGameTest {
 			context.takeScreenshot("tabgui-6-no-categories")
 			check(context.computeOnClient<List<Entry>, RuntimeException> { TabGuiConfig.rootEntries }.isEmpty()) { "the top level is empty once every category is deleted" }
 			context.setScreen { null }
+
+			// A held key acts like a real held key across screens: let go while one is open, down again once it closes,
+			// even though closing it re-reads every keybind from the physical keyboard; a dimension change does the same
+			context.runOnClient<RuntimeException> {
+				TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Chord(listOf(InputConstants.KEY_W)).encode()))
+			}
+			context.waitTick()
+			fun forwardDown() = context.computeOnClient<Boolean, RuntimeException> { it.options.keyUp.isDown }
+			context.input.holdKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(forwardDown()) { "W is held" }
+			context.setScreen { ChatScreen("", false) }
+			context.waitTicks(2)
+			check(!forwardDown()) { "W is let go while a screen is open, as vanilla does" }
+			context.setScreen { null }
+			context.waitTicks(2)
+			check(forwardDown()) { "W is down again once the screen closes" }
+			context.runOnClient<RuntimeException> { it.player!!.connection.sendCommand("execute in minecraft:the_nether run tp @s ~ 128 ~") }
+			context.waitFor { it.level?.dimension() == Level.NETHER && it.gui.screen() == null }
+			world.connection.waitForChunksRender()
+			context.waitTicks(2)
+			check(forwardDown()) { "W is still held after a dimension change" }
+			context.input.releaseKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(!forwardDown()) { "W is let go with the activation key" }
+
+			// The real key and the entry holding the same key: W stays down until both are let go, whichever came first
+			context.input.holdKey(InputConstants.KEY_W)
+			context.input.holdKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			context.input.releaseKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(forwardDown()) { "real W first: still down after the entry is let go" }
+			context.input.releaseKey(InputConstants.KEY_W)
+			context.waitTicks(2)
+			check(!forwardDown()) { "real W first: up once both are let go" }
+			context.input.holdKey(InputConstants.KEY_RIGHT)
+			context.input.holdKey(InputConstants.KEY_W)
+			context.waitTicks(2)
+			context.input.releaseKey(InputConstants.KEY_W)
+			context.waitTicks(2)
+			check(forwardDown()) { "entry first: still down after the real W is let go" }
+			context.input.releaseKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(!forwardDown()) { "entry first: up once both are let go" }
+
+			// An activation key bound to a mouse button lets the entry go with the button
+			val activation = context.computeOnClient<OneConfigKeybind, RuntimeException> { TabGuiConfig.activation }
+			val keys = activation.keyCodes
+			context.runOnClient<RuntimeException> { activation.keyCodes = null; activation.mouseBtns = intArrayOf(3) }
+			context.input.holdMouse(3)
+			context.waitTicks(2)
+			check(forwardDown()) { "W is held with a mouse activation button" }
+			context.input.releaseMouse(3)
+			context.waitTicks(2)
+			check(!forwardDown()) { "W is let go with the mouse activation button" }
+			context.runOnClient<RuntimeException> { activation.keyCodes = keys; activation.mouseBtns = null }
+
+			// The same for a mouse button entry: the real button and the entry, in either order
+			context.runOnClient<RuntimeException> {
+				TabGuiConfig.tree.getProp(TabGuiConfig.TOP, "root")!!.setAs(arrayOf(Entry.Chord(mouse = listOf(InputConstants.MOUSE_BUTTON_LEFT)).encode()))
+			}
+			context.waitTick()
+			fun attackDown() = context.computeOnClient<Boolean, RuntimeException> { it.options.keyAttack.isDown }
+			context.input.holdMouse(InputConstants.MOUSE_BUTTON_LEFT)
+			context.input.holdKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			context.input.releaseKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(attackDown()) { "real button first: still down after the entry is let go" }
+			context.input.releaseMouse(InputConstants.MOUSE_BUTTON_LEFT)
+			context.waitTicks(2)
+			check(!attackDown()) { "real button first: up once both are let go" }
+			context.input.holdKey(InputConstants.KEY_RIGHT)
+			context.input.holdMouse(InputConstants.MOUSE_BUTTON_LEFT)
+			context.waitTicks(2)
+			context.input.releaseMouse(InputConstants.MOUSE_BUTTON_LEFT)
+			context.waitTicks(2)
+			check(attackDown()) { "entry first: still down after the real button is let go" }
+			context.input.releaseKey(InputConstants.KEY_RIGHT)
+			context.waitTicks(2)
+			check(!attackDown()) { "entry first: up once both are let go" }
 		}
 	}
 
@@ -346,13 +441,16 @@ class TabGuiClientGameTest : FabricClientGameTest {
 	private fun holdWithRepeat(context: ClientGameTestContext, key: Int) {
 		context.input.holdKey(key)
 		context.waitTicks(10) // the OS waits about half a second before the first repeat
-		context.runOnClient<RuntimeException> {
-			val event = KeyEvent(key, SDLKeyboard.SDL_GetKeyFromScancode(key, 0.toShort(), false), 0)
-			it.keyboardHandler.keyPress(it.window.handle(), InputConstants.REPEAT, event)
-		}
+		repeat(context, key)
 		context.waitTick()
 		context.input.releaseKey(key)
 		context.waitTicks(2)
+	}
+
+	/** Sends one OS key repeat of [key], as the keyboard does while a key is held. */
+	private fun repeat(context: ClientGameTestContext, key: Int) = context.runOnClient<RuntimeException> {
+		val event = KeyEvent(key, SDLKeyboard.SDL_GetKeyFromScancode(key, 0.toShort(), false), 0)
+		it.keyboardHandler.keyPress(it.window.handle(), InputConstants.REPEAT, event)
 	}
 
 	/** How many perspectives [action] moved through, counted modulo the three perspectives. */

@@ -2,8 +2,6 @@ package triangled.tabgui.client
 
 import androidx.compose.runtime.Composable
 import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.screens.LevelLoadingScreen
-import net.minecraft.client.gui.screens.ProgressScreen
 import org.polyfrost.compose.composables.NodeBox
 import org.polyfrost.compose.composables.NodeColumn
 import org.polyfrost.compose.composables.NodeMcText
@@ -27,8 +25,6 @@ import org.polyfrost.oneconfig.api.config.v1.annotations.Slider
 import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.Hud
 import org.polyfrost.oneconfig.api.hud.v1.HudAnchor
-import org.polyfrost.oneconfig.api.ui.v1.ExperimentalOneConfigUiApi
-import org.polyfrost.oneconfig.api.ui.v1.platform.OneConfigScreens
 import triangled.tabgui.model.Entry
 import java.util.function.Predicate
 
@@ -74,12 +70,7 @@ class TabGuiHud : Hud("tabgui", "TabGUI", Category.INFO) {
 
 	override fun showByDefault() = true
 
-	// Hidden until the world has finished loading; the HUD editor previews it regardless
-	@OptIn(ExperimentalOneConfigUiApi::class)
-	override fun shouldShow(): Boolean {
-		val screen = OneConfigScreens.current()
-		return TabGuiConfig.enabled && !TabGui.idleHidden && Minecraft.getInstance().player != null && screen !is LevelLoadingScreen && screen !is ProgressScreen
-	}
+	override fun shouldShow(): Boolean = TabGuiConfig.enabled && !TabGui.idleHidden
 
 	override fun defaultPosition() = 4f to 4f
 

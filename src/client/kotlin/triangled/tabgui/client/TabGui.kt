@@ -11,6 +11,7 @@ import net.minecraft.client.input.MouseButtonInfo
 import org.lwjgl.sdl.SDLKeyboard
 import org.polyfrost.oneconfig.api.event.v1.EventManager
 import org.polyfrost.oneconfig.api.event.v1.events.KeyInputEvent
+import org.polyfrost.oneconfig.api.event.v1.events.MouseInputEvent
 import org.polyfrost.oneconfig.api.event.v1.events.TickEvent
 import org.polyfrost.oneconfig.api.platform.v1.Platform
 import org.polyfrost.oneconfig.api.ui.v1.keybind.KeyModifiers
@@ -32,6 +33,9 @@ object TabGui {
 	/** The entry held down while the activation key is. */
 	private var held: Held? = null
 
+	/** Mouse buttons the player is really holding; the game has no physical mouse state to ask, as it has for keys. */
+	private val buttonsDown = mutableSetOf<Int>()
+
 	/** Navigation keys held down, by name; a set so a missed release clears on the next press and release. */
 	private val keysDown = mutableSetOf<String>()
 
@@ -47,19 +51,35 @@ object TabGui {
 	var simulating = false
 		private set
 
-	/** Seconds since the last input; none pass while a navigation key, or a keybind it holds, is down. */
+	/** Seconds since the last input; none pass while a navigation key or a held entry is down. */
 	private val idleSeconds: Float
 		get() = if (keysDown.isNotEmpty() || held != null) 0f else (System.nanoTime() - lastInput) / 1e9f
 
 	val idleHidden: Boolean get() = TabGuiConfig.hideAfter?.let { idleSeconds >= it } ?: false
 
 	fun init() {
-		// Like holding the key itself: every OS key repeat of the activation key repeats the held entry
+		// Read from the key itself: OneConfig releases its keybinds whenever a screen opens, but the entry stays held
+		// until the activation key is really let go, and each OS key repeat repeats it
 		EventManager.register(KeyInputEvent::class.java, Consumer { event ->
-			if (event.state == KeyInputEvent.REPEAT && !simulating && event.key in TabGuiConfig.activationKeys) held?.repeat?.invoke()
+			if (simulating) return@Consumer
+			if (TabGuiConfig.activation.keyCodes?.contains(event.key) != true) {
+				if (event.state == KeyInputEvent.REPEAT) TabGuiConfig.repeat(event.key)
+				return@Consumer
+			}
+			when (event.state) {
+				KeyInputEvent.REPEAT -> held?.repeat?.invoke()
+				KeyInputEvent.RELEASED -> release()
+			}
 		})
+		// Mouse buttons have no OS repeat, only the release
+		EventManager.register(MouseInputEvent::class.java, Consumer { event ->
+			if (simulating) return@Consumer
+			if (event.state == MouseInputEvent.PRESSED) buttonsDown += event.button else buttonsDown -= event.button
+			if (event.state == MouseInputEvent.RELEASED && TabGuiConfig.activation.mouseBtns?.contains(event.button) == true) release()
+		})
+		// At the start of the tick, so held keys are down again before the game reads them
+		EventManager.register(TickEvent.Start::class.java, Runnable { held?.tick?.invoke() })
 		EventManager.register(TickEvent.End::class.java, Runnable {
-			held?.tick?.invoke()
 			// Mods keep registering configs after the tree is first built; rebuild only when the list really changed
 			if (ModConfigs.revision != configRevision) {
 				configRevision = ModConfigs.revision
@@ -79,10 +99,8 @@ object TabGui {
 
 	fun left() = navigate { it.left() }
 
-	/** The activation key: [pressed] is false when it is let go, which lets go of a held keybind too. */
-	fun right(pressed: Boolean) {
-		if (pressed) navigate { nav -> nav.right()?.let(::activate) } else release()
-	}
+	/** Opens the selected category, or activates the selected entry until the activation key is let go. */
+	fun right() = navigate { nav -> nav.right()?.let(::activate) }
 
 	/** Redraws the HUD without changing any state, e.g. after a style option changed. */
 	fun redraw() {
@@ -95,10 +113,7 @@ object TabGui {
 		version++
 	}
 
-	/**
-	 * Call on every press and release of a navigation key; restarts the inactivity timers. A release whose press was
-	 * not input, such as an arrow typed in another screen, is ignored.
-	 */
+	/** Call on every press and release of a navigation key; restarts the inactivity timers. A release without a press is ignored. */
 	fun input(key: String, pressed: Boolean) {
 		if (pressed) keysDown += key else if (!keysDown.remove(key)) return
 		lastInput = System.nanoTime()
@@ -130,7 +145,12 @@ object TabGui {
 					// Unbound, so there is no key to press: queue its click directly, as a real press would
 					mapping.clickCount++
 					mapping.setDown(true)
-					held = Held(repeat = { mapping.clickCount++ }, release = { mapping.setDown(false) })
+					held = Held(
+						repeat = { mapping.clickCount++ },
+						release = { mapping.setDown(false) },
+						// Down again after a screen closes, like a real held key
+						tick = { if (Minecraft.getInstance().gui.screen() == null) mapping.setDown(true) },
+					)
 				} else {
 					// A OneConfig keybind: its Controls entry is a detached mirror, so run its own action instead.
 					// OneConfig ignores key repeats, so holding it does not repeat either
@@ -140,15 +160,17 @@ object TabGui {
 				}
 			}
 			is Entry.Chord -> held = press(modifierKeys(entry.mods) + entry.keys, entry.mouse)
-			// Sent on press, then again every repeat delay while held
+			// Sent on press, then on key repeats like a held key, but at most once per repeat delay
 			is Entry.Message -> {
-				var ticks = 0
-				fun sendNow() {
-					ticks = TabGuiConfig.repeatTicks
-					send(entry.text)
-				}
-				sendNow()
-				held = Held(tick = { if (--ticks <= 0) sendNow() })
+				val mc = Minecraft.getInstance()
+				var lastSend = mc.clientTickCount
+				send(entry.text)
+				held = Held(repeat = {
+					if (mc.clientTickCount - lastSend >= TabGuiConfig.repeatTicks) {
+						lastSend = mc.clientTickCount
+						send(entry.text)
+					}
+				})
 			}
 			is Entry.Config -> ModConfigs.open(entry.id)
 			is Entry.Category -> Unit
@@ -189,11 +211,18 @@ object TabGui {
 			repeat = { keys.lastOrNull()?.let { simulate { sendKey(it, InputConstants.REPEAT) } } },
 			release = {
 				simulate {
-					for (button in mouse.asReversed()) sendButton(button, InputConstants.RELEASE)
+					for (button in mouse.asReversed()) if (button !in buttonsDown) sendButton(button, InputConstants.RELEASE)
 					for (code in keys.asReversed()) {
 						mods = mods and sdlModifier(code).inv()
-						sendKey(code, InputConstants.RELEASE)
+						if (!InputConstants.isKeyDown(code)) sendKey(code, InputConstants.RELEASE)
 					}
+				}
+			},
+			// Down again after the player lets go of one too, or a screen closes: that re-reads keybinds from the physical keyboard
+			tick = {
+				if (mc.gui.screen() == null) {
+					for (code in keys) KeyMapping.set(InputConstants.Type.KEYBOARD.getOrCreate(code), true)
+					for (button in mouse) KeyMapping.set(InputConstants.Type.MOUSE.getOrCreate(button), true)
 				}
 			},
 		)
@@ -207,7 +236,7 @@ object TabGui {
 		return MinecraftKeybindBridgeImpl.instance()?.bindFor(mirror)
 	}
 
-	/** [repeat] runs on each OS key repeat of the activation key, [tick] every game tick. */
+	/** [repeat] runs on each OS key repeat of the activation key, [release] when it is let go, [tick] every game tick. */
 	private class Held(val repeat: () -> Unit = {}, val release: () -> Unit = {}, val tick: () -> Unit = {})
 
 	private inline fun simulate(block: () -> Unit) {

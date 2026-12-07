@@ -4,3 +4,5 @@ classTweaker v1 official
 accessible field net/minecraft/client/KeyMapping clickCount I
 # A bound keybind is fired by pressing the key it is bound to
 accessible field net/minecraft/client/KeyMapping key Lcom/mojang/blaze3d/platform/InputConstants$Key;
+# A held message's repeat delay is counted in client ticks
+accessible field net/minecraft/client/Minecraft clientTickCount J
