@@ -7,6 +7,9 @@
 	"authors": [
 		"Triangled"
 	],
+	"contact": {
+		"sources": "https://github.com/mctmods/TabGUI"
+	},
 	"license": "CC0-1.0",
 	"icon": "assets/tabgui/icon.png",
 	"environment": "client",

@@ -7,19 +7,33 @@ import triangled.tabgui.model.Entry
 
 fun Entry.label(): String = name.ifBlank { defaultLabel() }
 
-fun Entry.defaultLabel(): String = when (this) {
-	is Entry.Key -> keyLabel(mapping)
-	is Entry.Message -> text
-	is Entry.Chord -> chordLabel(keys, mouse, mods)
-	is Entry.Config -> ModConfigs.title(id) ?: "Missing mod"
-	is Entry.Category -> TabGuiConfig.category(id)?.name?.ifBlank { "Category" } ?: "Deleted category"
-}
+fun Entry.defaultLabel(): String =
+    when (this) {
+        is Entry.Key -> keyLabel(mapping)
+        is Entry.Message -> text
+        is Entry.Chord -> chordLabel(keys, mouse, mods)
+        is Entry.Config -> ModConfigs.title(id) ?: "Missing mod"
+        is Entry.Category ->
+            TabGuiConfig.category(id)?.name?.ifBlank { "Category" } ?: "Deleted category"
+    }
 
-fun keyLabel(mapping: String): String = KeyMapping.get(mapping)?.let { I18n.get(it.name) } ?: mapping
+fun keyLabel(mapping: String): String =
+    KeyMapping.get(mapping)?.let { I18n.get(it.name) } ?: mapping
 
-/** A keybind holding [keys], [mouse] and [mods], only for OneConfig's recorder and labels; never registered. */
+/**
+ * A keybind holding [keys], [mouse] and [mods], only for OneConfig's recorder and labels; never
+ * registered.
+ */
 fun chordKeybind(keys: List<Int>, mouse: List<Int>, mods: Int) =
-	OneConfigKeybind(keys.toIntArray().takeIf { it.isNotEmpty() }, mouse.toIntArray().takeIf { it.isNotEmpty() }, mods.toByte(), 0L) { true }
+    OneConfigKeybind(
+        keys.toIntArray().takeIf { it.isNotEmpty() },
+        mouse.toIntArray().takeIf { it.isNotEmpty() },
+        mods.toByte(),
+        0L,
+    ) {
+        true
+    }
 
 /** Like "Ctrl + G" or "F3 + H"; "None" when no key is set. */
-fun chordLabel(keys: List<Int>, mouse: List<Int>, mods: Int): String = chordKeybind(keys, mouse, mods).displayName()
+fun chordLabel(keys: List<Int>, mouse: List<Int>, mods: Int): String =
+    chordKeybind(keys, mouse, mods).displayName()

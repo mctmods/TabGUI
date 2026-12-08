@@ -38,3 +38,15 @@ hs_err_*.log
 replay_*.log
 *.hprof
 *.jfr
+
+# oneconfig
+
+oneconfig/
+
+# logs
+
+logs/
+
+# kotlin
+
+.kotlin/
