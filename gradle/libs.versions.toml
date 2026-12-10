@@ -9,9 +9,11 @@ kotlin = "2.5.0"
 spotless = "8.12.0"
 ktfmt = "0.64"
 google-java-format = "2.0.0"
+detekt = "2.0.0-alpha.7"
 
 [plugins]
 loom = { id = "net.fabricmc.fabric-loom", version.ref = "loom" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
+detekt = { id = "dev.detekt", version.ref = "detekt" }

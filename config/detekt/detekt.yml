@@ -1,0 +1,19 @@
+# Fabric's gametest source set is test code, so it gets the exclusions detekt gives test folders
+complexity:
+  TooManyFunctions:
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/gametest/**']
+    # Framework callbacks and private helpers are not extra responsibilities; counting helpers
+    # would push code into longer functions
+    ignoreOverridden: true
+    ignorePrivate: true
+
+naming:
+  FunctionNaming:
+    # Compose names composables like types
+    ignoreAnnotated: ['Composable']
+
+style:
+  MagicNumber:
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/*.kts', '**/gametest/**']
+  ReturnCount:
+    excludeGuardClauses: true

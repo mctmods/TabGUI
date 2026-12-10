@@ -5,10 +5,10 @@ charset = utf-8
 end_of_line = lf
 insert_final_newline = true
 
-# Kotlin: Android Kotlin style guide, enforced by ktfmt (kotlinlang style)
+# Kotlin: Google style, enforced by ktfmt (googleStyle)
 [*.{kt,kts}]
 indent_style = space
-indent_size = 4
+indent_size = 2
 max_line_length = 100
 
 # Java: Google Java Style, enforced by google-java-format
